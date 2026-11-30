@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { generateWithAnthropic, generateWithDeepSeek, generateWithGemini, generateWithOpenAI, generateWithOpenRouter, generateWithXAI } from "@/lib/api-client";
 import { useAppStore } from "@/lib/app-store";
 import { apiRequest, ApiError } from "@/lib/http";
-import { buildContentPrompt } from "@/lib/prompt-builder";
+import { buildContentPrompt, writingAngles } from "@/lib/prompt-builder";
 import { getKOLStyle } from "@/lib/kol-styles";
 import { styleDisplayName } from "@/lib/project-style-label";
 import { forgetBrowserAccessCode } from "@/lib/sorsa-access";
@@ -52,6 +52,8 @@ const formSchema = z.object({
   length: z.string(),
   customInstructions: z.string(),
   writeFromLatest: z.boolean(),
+  angle: z.string(),
+  creativity: z.string(),
   latestMention: z.string(),
   provider: z.enum(["openai", "gemini", "deepseek", "anthropic", "xai", "openrouter"]),
   model: z.string().min(1),
@@ -338,9 +340,10 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const [optionsSaveState, setOptionsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [fetchingLatest, setFetchingLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
+  const [latestNote, setLatestNote] = useState<string | null>(null);
   const form = useForm<ComposerValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { mode: composerMode, kolStyle: selectedKOL ? { id: selectedKOL.id, name: selectedKOL.name, instruction: selectedKOL.style || selectedKOL.content } : null, discoveredStyle, libraryStyle: savedStyle ? { id: savedStyle.id, name: styleLabel || savedStyle.name, instruction: savedStyle.instruction, samples: savedStyle.samples } : null, topic: "", sourceText: "", ...project.contentOptions, provider: savedProvider, model: savedModel, apiKey: savedApiKey },
+    defaultValues: { mode: composerMode, kolStyle: selectedKOL ? { id: selectedKOL.id, name: selectedKOL.name, instruction: selectedKOL.style || selectedKOL.content } : null, discoveredStyle, libraryStyle: savedStyle ? { id: savedStyle.id, name: styleLabel || savedStyle.name, instruction: savedStyle.instruction, samples: savedStyle.samples } : null, topic: "", sourceText: "", angle: "auto", creativity: "balanced", ...project.contentOptions, provider: savedProvider, model: savedModel, apiKey: savedApiKey },
   });
   const pendingRewrite = useAppStore((state) => state.pendingRewrite);
   const setPendingRewrite = useAppStore((state) => state.setPendingRewrite);
@@ -424,7 +427,8 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
       const topic = typedTopic || fallbackTopic(values);
       const { apiKey, ...input } = values;
       setProviderConfig(values.provider, values.model, apiKey);
-      const prompt = buildContentPrompt({ ...input, topic: typedTopic });
+      const recentOpenings = items.slice(-3).map((item) => item.output.trim().slice(0, 140));
+      const prompt = buildContentPrompt({ ...input, topic: typedTopic, recentOpenings });
       const generateOptions = { apiKey, model: values.model, prompt };
       const result = values.provider === "gemini"
         ? await generateWithGemini(generateOptions)
@@ -472,11 +476,17 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
       return;
     }
     setLatestError(null);
+    setLatestNote(null);
     setFetchingLatest(true);
     try {
       const data = await apiRequest<{ tweets: DiscoveredTweet[] }>("/api/discover", { method: "POST", body: JSON.stringify({ username: latestMentionHandle, order: "latest" }) });
       const latest = data.tweets[0];
-      if (!latest) throw new Error(`Chưa tìm thấy bài đăng nào của ${latestMentionQuery}.`);
+      if (!latest) {
+        // Tài khoản chưa có bài: vẫn viết mới từ rule, tài liệu và phong cách đã chọn.
+        setLatestNote(`${latestMentionQuery} chưa có bài đăng nào, đã viết mới từ rule, tài liệu và phong cách đã chọn.`);
+        await submitForm();
+        return;
+      }
       form.setValue("mode", "rewrite");
       form.setValue("sourceText", latest.text);
       try {
@@ -515,8 +525,11 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
           <NativeSelect aria-label="Ngôn ngữ" className={quickSelectClass} {...form.register("language")}><option value="vi">Tiếng Việt</option><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option></NativeSelect>
           <NativeSelect aria-label="Giọng điệu" className={quickSelectClass} {...form.register("tone")}>{toneOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</NativeSelect>
           <NativeSelect aria-label="Độ dài" className={quickSelectClass} {...form.register("length")}><option value="short">Ngắn</option><option value="medium">Vừa</option><option value="long">Dài</option></NativeSelect>
+          <NativeSelect aria-label="Góc viết" title="Góc viết" className={quickSelectClass} {...form.register("angle")}><option value="auto">Góc viết: tự động</option>{writingAngles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</NativeSelect>
+          <NativeSelect aria-label="Mức sáng tạo" title="Mức sáng tạo" className={quickSelectClass} {...form.register("creativity")}><option value="low">Bám sát</option><option value="balanced">Cân bằng</option><option value="high">Sáng tạo hơn</option></NativeSelect>
         </div><Button className="h-9 rounded-xl bg-slate-950 px-4 text-white hover:bg-slate-800" disabled={generate.isPending || fetchingLatest}><Send className="mr-2 h-4 w-4" />{fetchingLatest ? "Đang lấy bài mới nhất..." : composerMode === "rewrite" ? "Viết lại" : "Tạo nội dung"}</Button></div>
       </div>
+      {latestNote && !latestError && <p className="mt-2 text-sm text-slate-500">{latestNote}</p>}
       {(latestError || form.formState.errors.topic || form.formState.errors.sourceText || form.formState.errors.apiKey || generate.error) && <p className="mt-2 text-sm text-red-600">{latestError || generate.error?.message || form.formState.errors.topic?.message || form.formState.errors.sourceText?.message || form.formState.errors.apiKey?.message}</p>}
       <p className="mt-2 text-center text-[11px] text-slate-400">Thiếu API key? Mở Cài đặt từ menu tài khoản.</p>
     </div></div>

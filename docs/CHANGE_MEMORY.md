@@ -1,5 +1,10 @@
 # CHANGE_MEMORY
 
+## 2026-11-30
+
+- Làm bài đa dạng hơn theo góp ý khách ("đúng một form", "không sáng tạo"): prompt chỉ đưa tối đa 5 bài mẫu chọn ngẫu nhiên mỗi lần, thêm rule không dùng một khuôn cố định, tự chọn ngẫu nhiên một góc viết (hoặc theo ô Góc viết), thêm ô Mức sáng tạo (Bám sát, Cân bằng, Sáng tạo hơn), và đưa 3 mở bài gần nhất của dự án vào prompt để tránh lặp. Hai ô mới nằm ở thanh công cụ composer và không lưu theo dự án.
+- "Viết từ bài mới nhất": tài khoản chưa có bài thì không báo lỗi nữa mà viết mới từ rule, tài liệu và phong cách đã chọn, kèm ghi chú dưới ô chat.
+
 ## 2026-11-13
 
 - "Viết từ bài mới nhất" nay gọi `/api/discover` với `username` = @mention đã nhập (`from:username`, bỏ reply và retweet, `order: latest`) để lấy bài mới nhất do chính tài khoản đó đăng, thay vì tìm bài nhắc tới @mention. @mention phải là username X hợp lệ (tối đa 15 ký tự chữ, số, gạch dưới), không còn nhận tên dự án nhiều chữ.

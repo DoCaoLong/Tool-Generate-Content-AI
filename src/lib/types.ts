@@ -135,6 +135,8 @@ export interface Project {
 
 export interface GenerationInput {
   mode: ContentMode;
+  angle?: string;
+  creativity?: string;
   kolStyle: {
     id: string;
     name: string;

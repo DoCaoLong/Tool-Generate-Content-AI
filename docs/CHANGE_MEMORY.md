@@ -1,5 +1,13 @@
 # CHANGE_MEMORY
 
+## 2026-12-01
+
+- Danh sách Nucleus (Chiến dịch InfoFi): tab "Đang mở" đứng đầu và là mặc định. Dạng bảng thêm cột "Post/tuần" và hiện giá trị thưởng (ví dụ "$70,000 · Token Airdrop") dưới tên chiến dịch. Dạng lưới thêm chip "N post/tuần". Số post/tuần chỉ có cho chiến dịch đang mở, lấy từ `GET /api/nucleus/projects/weekly-limits` (đọc chi tiết từng chiến dịch đang mở, 3 luồng song song, cache bộ nhớ server 30 phút, gộp yêu cầu đồng thời) và tải sau danh sách nên danh sách hiện ngay, cột hiện "…" rồi mới có số.
+- Composer: badge "Tuần này x/N" nằm cuối hàng chip (sau chip từ khoá) cho dự án có marker `--- Nucleus: slug ---` trong tài liệu và chiến dịch có ghi giới hạn bài mỗi tuần (lấy từ chi tiết Nucleus qua cache TanStack). Số bài là số lần viết của dự án từ 07:00 thứ Hai giờ Việt Nam (00:00 UTC), tự về 0 sang tuần mới. Màu: xanh khi còn bài, vàng khi vừa đủ N/N, đỏ khi vượt. Badge và thẻ tiến độ ở trang chiến dịch dùng chung bảng màu này (trước đó đỏ từ khi đủ N/N).
+- Chi tiết chiến dịch Nucleus: dọn markdown thô lọt vào HTML ("## Tiêu đề", "- gạch đầu dòng", "**chữ đậm**", "---") bằng `cleanMarkdownLeaks` trong `src/lib/nucleus.ts`, áp dụng sau `sanitizeNucleusHtml` cho mọi mục. Tiêu đề thành `<h3>`, gạch đầu dòng thành "•", `**x**` thành chữ đậm.
+- Trang chi tiết Nucleus: đọc giới hạn bài mỗi tuần từ nội dung chiến dịch (mẫu "N posts/tweets per week", kể cả "per campaign week" và "1 original post per campaign week"; ưu tiên mục Scoring Logic) và hiện badge ngay trên dòng tiêu đề mục đó. Chiến dịch đã có dự án viết bài thì badge là "Đã viết X/N bài tuần này" (xanh, vàng khi còn 1 bài, đỏ khi đủ) và có thẻ "Bài viết tuần này" với thanh tiến độ cùng nút Viết bài. Số bài là số lần viết (generation) của dự án từ đầu tuần; tuần bắt đầu thứ Hai 07:00 giờ Việt Nam (00:00 UTC), logic ở `src/lib/post-limit.ts`, giao diện ở `src/components/NucleusPostProgress.tsx`.
+- Composer: thu gọn hàng chọn provider, model, ngôn ngữ, giọng điệu, độ dài, góc viết, mức sáng tạo và nút tạo nội dung về một hàng (ô cao 8, chữ 11px, độ rộng co lại được).
+
 ## 2026-11-30
 
 - Làm bài đa dạng hơn theo góp ý khách ("đúng một form", "không sáng tạo"): prompt chỉ đưa tối đa 5 bài mẫu chọn ngẫu nhiên mỗi lần, thêm rule không dùng một khuôn cố định, tự chọn ngẫu nhiên một góc viết (hoặc theo ô Góc viết), thêm ô Mức sáng tạo (Bám sát, Cân bằng, Sáng tạo hơn), và đưa 3 mở bài gần nhất của dự án vào prompt để tránh lặp. Hai ô mới nằm ở thanh công cụ composer và không lưu theo dự án.

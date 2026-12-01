@@ -28,6 +28,9 @@ import { generateWithAnthropic, generateWithDeepSeek, generateWithGemini, genera
 import { useAppStore } from "@/lib/app-store";
 import { apiRequest, ApiError } from "@/lib/http";
 import { buildContentPrompt, writingAngles } from "@/lib/prompt-builder";
+import { WeeklyPostsChip } from "@/components/NucleusPostProgress";
+import { countPostsThisWeek, extractWeeklyPostLimit } from "@/lib/post-limit";
+import { fetchNucleusDetail, nucleusCacheOptions, nucleusKeys } from "@/lib/nucleus-query";
 import { getKOLStyle } from "@/lib/kol-styles";
 import { styleDisplayName } from "@/lib/project-style-label";
 import { forgetBrowserAccessCode } from "@/lib/sorsa-access";
@@ -81,7 +84,7 @@ function fallbackTopic(values: Pick<ComposerValues, "rules" | "documents" | "kol
 type ComposerValues = z.infer<typeof formSchema>;
 
 const projectOptionFieldNames: Array<keyof ProjectContentOptions> = ["keywords", "rules", "documents", "language", "tone", "length", "customInstructions", "writeFromLatest", "latestMention"];
-const quickSelectClass = "h-9 rounded-xl border border-slate-200 bg-slate-50 pl-2 text-xs text-slate-700 outline-none focus:border-emerald-400";
+const quickSelectClass = "h-8 w-full truncate rounded-lg border border-slate-200 bg-slate-50 pl-2 pr-6 text-[11px] text-slate-700 outline-none focus:border-emerald-400";
 const toneOptions = [
   ["natural", "Tự nhiên"],
   ["professional", "Chuyên nghiệp"],
@@ -419,6 +422,11 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const latestMentionQuery = `@${latestMentionHandle}`;
   const activeProvider = useWatch({ control: form.control, name: "provider" });
   const activeKeywords = useWatch({ control: form.control, name: "keywords" });
+  const projectDocuments = useWatch({ control: form.control, name: "documents" }) || "";
+  const nucleusSlug = /--- Nucleus:\s*(\S+)\s*---/.exec(projectDocuments)?.[1] || null;
+  const nucleusDetail = useQuery({ queryKey: nucleusKeys.detail(nucleusSlug || ""), queryFn: () => fetchNucleusDetail(nucleusSlug || ""), enabled: Boolean(nucleusSlug), ...nucleusCacheOptions });
+  const weeklyLimit = useMemo(() => (nucleusDetail.data?.project ? extractWeeklyPostLimit(nucleusDetail.data.project.details)?.limit ?? null : null), [nucleusDetail.data]);
+  const weeklyCount = countPostsThisWeek(items.map((item) => item.createdAt));
   const keywordChips = useMemo(() => Array.from(new Set(activeKeywords.split(/[\n,]/).map((keyword) => keyword.trim()).filter(Boolean))), [activeKeywords]);
 
   const generate = useMutation({
@@ -517,17 +525,18 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
           {latestMentionHandle && composerMode === "new" && <button type="button" aria-pressed={fromLatest} title={`Lấy bài mới nhất do ${latestMentionQuery} đăng rồi viết lại theo phong cách đã chọn`} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${fromLatest ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-emerald-700 ring-emerald-200 hover:bg-emerald-50"}`} onClick={() => { form.setValue("writeFromLatest", !fromLatest); setLatestError(null); }}><Compass className="h-3 w-3" />Viết từ bài mới nhất</button>}
           {keywordChips.slice(0, 6).map((keyword) => <span key={keyword} className="inline-flex max-w-48 items-center truncate rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-700" title={keyword}>Từ khóa: {keyword}</span>)}
           {keywordChips.length > 6 && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">+{keywordChips.length - 6}</span>}
+          {weeklyLimit !== null && <WeeklyPostsChip count={weeklyCount} limit={weeklyLimit} />}
         </div>
         <Textarea className="min-h-[76px] resize-none border-0 bg-transparent p-2 text-[15px] shadow-none focus-visible:ring-0" placeholder={composerMode === "rewrite" ? "Mô tả cách viết lại. Để trống nếu muốn dùng rule, tài liệu và style." : "Nhập chủ đề hoặc ý tưởng. Để trống nếu muốn dùng rule, tài liệu và style."} {...topicField} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitCompose(); } }} />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 flex-wrap items-center gap-2">
-          <NativeSelect aria-label="Provider" className={`${quickSelectClass} font-medium`} {...form.register("provider", { onChange: (event) => { const provider = event.target.value as Provider; const model = providerModels[provider][0]; form.setValue("model", model); setProviderConfig(provider, model, form.getValues("apiKey")); } })}>{providers.map((item) => <option key={item} value={item}>{providerLabels[item]}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Model" className={`${quickSelectClass} max-w-52`} {...form.register("model", { onChange: (event) => setProviderConfig(form.getValues("provider"), event.target.value, form.getValues("apiKey")) })}>{providerModels[activeProvider].map((item) => <option key={item} value={item}>{item}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Ngôn ngữ" className={quickSelectClass} {...form.register("language")}><option value="vi">Tiếng Việt</option><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option></NativeSelect>
-          <NativeSelect aria-label="Giọng điệu" className={quickSelectClass} {...form.register("tone")}>{toneOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Độ dài" className={quickSelectClass} {...form.register("length")}><option value="short">Ngắn</option><option value="medium">Vừa</option><option value="long">Dài</option></NativeSelect>
-          <NativeSelect aria-label="Góc viết" title="Góc viết" className={quickSelectClass} {...form.register("angle")}><option value="auto">Góc viết: tự động</option>{writingAngles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Mức sáng tạo" title="Mức sáng tạo" className={quickSelectClass} {...form.register("creativity")}><option value="low">Bám sát</option><option value="balanced">Cân bằng</option><option value="high">Sáng tạo hơn</option></NativeSelect>
-        </div><Button className="h-9 rounded-xl bg-slate-950 px-4 text-white hover:bg-slate-800" disabled={generate.isPending || fetchingLatest}><Send className="mr-2 h-4 w-4" />{fetchingLatest ? "Đang lấy bài mới nhất..." : composerMode === "rewrite" ? "Viết lại" : "Tạo nội dung"}</Button></div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap"><div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+          <NativeSelect aria-label="Provider" wrapperClassName="block min-w-0 shrink w-[74px]" className={`${quickSelectClass} font-medium`} {...form.register("provider", { onChange: (event) => { const provider = event.target.value as Provider; const model = providerModels[provider][0]; form.setValue("model", model); setProviderConfig(provider, model, form.getValues("apiKey")); } })}>{providers.map((item) => <option key={item} value={item}>{providerLabels[item]}</option>)}</NativeSelect>
+          <NativeSelect aria-label="Model" wrapperClassName="block min-w-0 shrink w-[112px]" className={quickSelectClass} {...form.register("model", { onChange: (event) => setProviderConfig(form.getValues("provider"), event.target.value, form.getValues("apiKey")) })}>{providerModels[activeProvider].map((item) => <option key={item} value={item}>{item}</option>)}</NativeSelect>
+          <NativeSelect aria-label="Ngôn ngữ" wrapperClassName="block min-w-0 shrink w-[80px]" className={quickSelectClass} {...form.register("language")}><option value="vi">Tiếng Việt</option><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option></NativeSelect>
+          <NativeSelect aria-label="Giọng điệu" wrapperClassName="block min-w-0 shrink w-[98px]" className={quickSelectClass} {...form.register("tone")}>{toneOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</NativeSelect>
+          <NativeSelect aria-label="Độ dài" wrapperClassName="block min-w-0 shrink w-[58px]" className={quickSelectClass} {...form.register("length")}><option value="short">Ngắn</option><option value="medium">Vừa</option><option value="long">Dài</option></NativeSelect>
+          <NativeSelect aria-label="Góc viết" wrapperClassName="block min-w-0 shrink w-[84px]" title="Góc viết" className={quickSelectClass} {...form.register("angle")}><option value="auto">Góc: tự động</option>{writingAngles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</NativeSelect>
+          <NativeSelect aria-label="Mức sáng tạo" wrapperClassName="block min-w-0 shrink w-[88px]" title="Mức sáng tạo" className={quickSelectClass} {...form.register("creativity")}><option value="low">Bám sát</option><option value="balanced">Cân bằng</option><option value="high">Sáng tạo hơn</option></NativeSelect>
+        </div><Button className="h-8 shrink-0 rounded-lg bg-slate-950 px-3 text-xs text-white hover:bg-slate-800" disabled={generate.isPending || fetchingLatest}><Send className="mr-1.5 h-3.5 w-3.5" />{fetchingLatest ? "Đang lấy bài mới nhất..." : composerMode === "rewrite" ? "Viết lại" : "Tạo nội dung"}</Button></div>
       </div>
       {latestNote && !latestError && <p className="mt-2 text-sm text-slate-500">{latestNote}</p>}
       {(latestError || form.formState.errors.topic || form.formState.errors.sourceText || form.formState.errors.apiKey || generate.error) && <p className="mt-2 text-sm text-red-600">{latestError || generate.error?.message || form.formState.errors.topic?.message || form.formState.errors.sourceText?.message || form.formState.errors.apiKey?.message}</p>}

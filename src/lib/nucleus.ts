@@ -95,7 +95,25 @@ function safeImgSrc(src: string, allowDataImages: boolean) {
   return compact;
 }
 
+// Nucleus đôi khi để lọt markdown thô vào HTML ("## Tiêu đề", "- gạch đầu dòng", "**đậm**"). Chuyển thành HTML thật.
+function cleanMarkdownLeaks(html: string) {
+  const inline = "(?:<(?:strong|b|u|em|i)>)*";
+  return html
+    // <p>## <strong>Tiêu đề</strong></p>  ->  <h3><strong>Tiêu đề</strong></h3>
+    .replace(new RegExp(`<p>(${inline})\\s*#{1,6}\\s+([\\s\\S]*?)</p>`, "g"), "<h3>$1$2</h3>")
+    // <p>---</p>  ->  đường kẻ ngang
+    .replace(/<p>\s*-{3,}\s*<\/p>/g, "<hr />")
+    // "- mục" ở đầu đoạn hoặc sau <br>  ->  "• mục"
+    .replace(new RegExp(`(<p>|<br />)\\s*(${inline})[-*]\\s+`, "g"), "$1$2• ")
+    // **chữ đậm**  ->  <strong>chữ đậm</strong>
+    .replace(/\*\*([^*<>]+?)\*\*/g, "<strong>$1</strong>");
+}
+
 export function sanitizeNucleusHtml(html: string, options?: { allowDataImages?: boolean }) {
+  return cleanMarkdownLeaks(sanitizeNucleusHtmlRaw(html, options));
+}
+
+function sanitizeNucleusHtmlRaw(html: string, options?: { allowDataImages?: boolean }) {
   const allowDataImages = Boolean(options?.allowDataImages);
   const stripped = html
     .replace(/<!--[\s\S]*?-->/g, "")

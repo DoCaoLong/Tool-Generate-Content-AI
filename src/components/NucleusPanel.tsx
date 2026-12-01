@@ -4,15 +4,17 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarRange, ChevronDown, ExternalLink, FileText, Globe, LayoutGrid, List, LoaderCircle, Lock, Plus, Search, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { PostLimitBadge, PostProgressCard, useWeeklyPostCount } from "@/components/NucleusPostProgress";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useAppStore } from "@/lib/app-store";
 import { apiRequest } from "@/lib/http";
+import { extractWeeklyPostLimit } from "@/lib/post-limit";
 import { applyNucleusOptions, findExistingStudioProject, nucleusFieldLabels, nucleusXUsername } from "@/lib/nucleus-brief";
-import { fetchNucleusDetail, fetchNucleusDetailDescription, fetchNucleusList, isAboutRewardsTitle, nucleusCacheOptions, nucleusDetailParam, nucleusKeys, nucleusListNextPageParam, prefetchNucleusDetail } from "@/lib/nucleus-query";
+import { fetchNucleusDetail, fetchNucleusDetailDescription, fetchNucleusList, fetchNucleusWeeklyLimits, isAboutRewardsTitle, nucleusCacheOptions, nucleusDetailParam, nucleusKeys, nucleusListNextPageParam, prefetchNucleusDetail } from "@/lib/nucleus-query";
 import type { NucleusProject, Project } from "@/lib/types";
 
 type NucleusStatusFilter = "ALL" | "OPEN" | "CLOSED";
@@ -20,8 +22,8 @@ type NucleusSortKey = "name" | "status" | "start" | "end";
 type NucleusListView = "list" | "grid";
 
 const statusFilters: Array<{ id: NucleusStatusFilter; label: string }> = [
-  { id: "ALL", label: "Tất cả" },
   { id: "OPEN", label: "Đang mở" },
+  { id: "ALL", label: "Tất cả" },
   { id: "CLOSED", label: "Đã đóng" },
 ];
 
@@ -125,6 +127,21 @@ function rewardPreview(fields: Record<string, string>) {
   return fields.contribution_reward || fields.reputation_reward || fields.reward_amount || fields.reward_type || fields.reward_type_1 || null;
 }
 
+// Giá trị thưởng ngắn gọn dưới tên chiến dịch: "$70,000 · Token Airdrop".
+function rewardLine(fields: Record<string, string>) {
+  const amount = fields.contribution_reward || fields.reward_amount || fields.reputation_reward || "";
+  const type = fields.reward_type || fields.reward_type_1 || "";
+  if (amount && type && !amount.toLowerCase().includes(type.toLowerCase())) return `${amount} · ${type}`;
+  return amount || type || null;
+}
+
+function postLimitText(project: NucleusProject, limits: Record<string, number | null> | undefined, loading: boolean) {
+  if (project.status !== "OPEN") return "—";
+  const limit = limits?.[project.id];
+  if (typeof limit === "number") return `${limit}/tuần`;
+  return loading ? "…" : "—";
+}
+
 function NucleusImg({ src, alt, className }: { src?: string | null; alt: string; className?: string }) {
   return <NucleusImgInner key={src || "fallback"} src={src} alt={alt} className={className} />;
 }
@@ -211,7 +228,7 @@ function NucleusList() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<NucleusStatusFilter>("ALL");
+  const [statusFilter, setStatusFilter] = useState<NucleusStatusFilter>("OPEN");
   const [view, setView] = useState<NucleusListView>("list");
   const [sort, setSort] = useState<{ key: NucleusSortKey; dir: "asc" | "desc" } | null>(null);
   const query = useInfiniteQuery({
@@ -222,6 +239,15 @@ function NucleusList() {
     ...nucleusCacheOptions,
   });
   const projects = useMemo(() => query.data?.pages.flatMap((page) => page.projects) || [], [query.data?.pages]);
+  const hasOpenProjects = projects.some((project) => project.status === "OPEN");
+  const weekly = useQuery({
+    queryKey: nucleusKeys.weeklyLimits(),
+    queryFn: fetchNucleusWeeklyLimits,
+    enabled: hasOpenProjects,
+    ...nucleusCacheOptions,
+    staleTime: 30 * 60_000,
+  });
+  const weeklyLimits = weekly.data?.limits;
   const total = query.data?.pages[0]?.count ?? 0;
   const visible = useMemo(() => sortNucleusProjects(filterNucleusProjects(projects, search, statusFilter), sort), [projects, search, sort, statusFilter]);
   const lastPageCount = query.data?.pages.at(-1)?.projects.length ?? 0;
@@ -278,30 +304,38 @@ function NucleusList() {
 
             {visible.length > 0 && view === "list" && (
               <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-                <div className="min-w-[760px]">
-                  <div className="grid grid-cols-[minmax(16rem,1.6fr)_7.5rem_14rem_14rem] border-b border-slate-100 px-4 py-2.5">
+                <div className="min-w-[840px]">
+                  <div className="grid grid-cols-[minmax(16rem,1.6fr)_7.5rem_6rem_13rem_13rem] border-b border-slate-100 px-4 py-2.5">
                     {sortColumns.map((column) => {
                       const active = sort?.key === column.key;
                       return (
-                        <button key={column.key} type="button" className="inline-flex w-full items-center gap-1 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700" aria-label={active ? `${column.label}, ${sort.dir === "asc" ? "tăng dần" : "giảm dần"}` : `Sắp xếp theo ${column.label}`} onClick={() => toggleSort(column.key)}>
+                        <Fragment key={column.key}>
+                        <button type="button" className="inline-flex w-full items-center gap-1 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-700" aria-label={active ? `${column.label}, ${sort.dir === "asc" ? "tăng dần" : "giảm dần"}` : `Sắp xếp theo ${column.label}`} onClick={() => toggleSort(column.key)}>
                           {column.label}
                           {active ? (sort.dir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />) : null}
                         </button>
+                        {column.key === "status" && <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Post/tuần</span>}
+                        </Fragment>
                       );
                     })}
                   </div>
                   {visible.map((project) => {
                     const detailParam = nucleusDetailParam(project);
+                    const reward = rewardLine(project.additionalFields);
                     return (
-                      <button key={project.id} type="button" className="grid w-full grid-cols-[minmax(16rem,1.6fr)_7.5rem_14rem_14rem] items-center border-b border-slate-100 px-4 py-3 text-left last:border-b-0 hover:bg-slate-50" onMouseEnter={() => prefetchNucleusDetail(queryClient, detailParam)} onFocus={() => prefetchNucleusDetail(queryClient, detailParam)} onClick={() => router.push(`/nucleus/${detailParam}`)}>
+                      <button key={project.id} type="button" className="grid w-full grid-cols-[minmax(16rem,1.6fr)_7.5rem_6rem_13rem_13rem] items-center border-b border-slate-100 px-4 py-3 text-left last:border-b-0 hover:bg-slate-50" onMouseEnter={() => prefetchNucleusDetail(queryClient, detailParam)} onFocus={() => prefetchNucleusDetail(queryClient, detailParam)} onClick={() => router.push(`/nucleus/${detailParam}`)}>
                         <span className="flex min-w-0 items-center gap-3 pr-3">
                           <NucleusImg src={project.thumbnailUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold text-slate-900">{project.name}</span>
-                            {project.isPrivate && <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                          <span className="flex min-w-0 flex-col">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-slate-900">{project.name}</span>
+                              {project.isPrivate && <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                            </span>
+                            {reward && <span className="truncate text-[11px] font-medium text-amber-700" title={reward}>{reward}</span>}
                           </span>
                         </span>
                         <span><span className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold ${statusClass(project.status)}`}>{statusLabel(project.status)}</span></span>
+                        <span className="text-sm font-medium text-slate-700">{postLimitText(project, weeklyLimits, weekly.isPending)}</span>
                         <span className="text-sm text-slate-600">{formatUtc(project.startTime)}</span>
                         <span className="text-sm text-slate-600">{formatUtc(project.endTime)}</span>
                       </button>
@@ -333,6 +367,7 @@ function NucleusList() {
                         <div className="mt-3 flex flex-wrap gap-1.5">
                           {campaign && <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[11px] font-medium text-cyan-700">{campaign}</span>}
                           {reward && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">{reward}</span>}
+                          {project.status === "OPEN" && typeof weeklyLimits?.[project.id] === "number" && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{weeklyLimits[project.id]} post/tuần</span>}
                         </div>
                       </div>
                     </button>
@@ -368,6 +403,8 @@ function NucleusDetail({ slug }: { slug: string }) {
   const existingProject = useMemo(() => (project && studioProjects ? findExistingStudioProject(studioProjects, project) : null), [project, studioProjects]);
   const selectedTarget = existingProject && targetId === "new" ? existingProject.id : targetId;
   const xUsername = project ? nucleusXUsername(project) : null;
+  const postLimit = useMemo(() => (project ? extractWeeklyPostLimit(project.details) : null), [project]);
+  const weekly = useWeeklyPostCount(existingProject?.id ?? null);
   const firstDetailTitle = project?.details[0]?.title || "mục chi tiết đầu tiên";
 
   const applyBrief = useMutation({
@@ -525,6 +562,10 @@ function NucleusDetail({ slug }: { slug: string }) {
                 </ChipSection>
               )}
 
+              {postLimit && existingProject && (
+                <PostProgressCard limit={postLimit.limit} count={weekly.count} loading={weekly.loading} onWrite={() => { setSelectedProjectId(existingProject.id); router.push(`/projects/${existingProject.id}/new`); }} />
+              )}
+
               {project.details.length > 0 && (
                 <section className="mt-7">
                   <div className="mb-3 flex items-center justify-between gap-3">
@@ -540,7 +581,7 @@ function NucleusDetail({ slug }: { slug: string }) {
                         <div key={`${section.title}-${index}`} className={index > 0 ? "border-t border-slate-200" : undefined}>
                           <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50" aria-expanded={open} onClick={() => setOpenDetails((current) => current.includes(index) ? current.filter((item) => item !== index) : [...current, index])}>
                             <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
-                            <span className="flex-1 text-sm font-medium text-slate-800">{section.title}</span>
+                            <span className="flex-1 text-sm font-medium text-slate-800">{section.title}</span>{postLimit && postLimit.sectionIndex === index && <PostLimitBadge limit={postLimit.limit} count={existingProject ? weekly.count : null} />}
                           </button>
                           <NucleusCampaignSection projectId={project.id} title={section.title} html={section.html} open={open} />
                         </div>

@@ -9,6 +9,7 @@ export const NUCLEUS_GC_TIME = 30 * 60_000;
 export const nucleusKeys = {
   all: ["nucleus"] as const,
   list: () => [...nucleusKeys.all, "list"] as const,
+  weeklyLimits: () => [...nucleusKeys.all, "weekly-limits"] as const,
   detail: (slug: string) => [...nucleusKeys.all, "detail", slug] as const,
   detailDescription: (projectKey: string, title: string) => [...nucleusKeys.all, "detail-description", projectKey, title] as const,
 };
@@ -21,6 +22,12 @@ export const ABOUT_REWARDS_TITLE = "About Rewards";
 
 export function fetchNucleusList(skip: number, limit = NUCLEUS_PAGE_SIZE) {
   return apiRequest<NucleusListPage>(`/api/nucleus/projects?skip=${skip}&limit=${limit}`);
+}
+
+export type NucleusWeeklyLimits = { limits: Record<string, number | null> };
+
+export function fetchNucleusWeeklyLimits() {
+  return apiRequest<NucleusWeeklyLimits>("/api/nucleus/projects/weekly-limits");
 }
 
 export function nucleusDetailParam(project: { id: string; slug: string | null }) {

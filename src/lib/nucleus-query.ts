@@ -24,7 +24,8 @@ export function fetchNucleusList(skip: number, limit = NUCLEUS_PAGE_SIZE) {
   return apiRequest<NucleusListPage>(`/api/nucleus/projects?skip=${skip}&limit=${limit}`);
 }
 
-export type NucleusWeeklyLimits = { limits: Record<string, number | null> };
+export type NucleusWeeklyCampaign = { id: string; slug: string | null; name: string; limit: number | null };
+export type NucleusWeeklyLimits = { limits: Record<string, number | null>; campaigns: NucleusWeeklyCampaign[] };
 
 export function fetchNucleusWeeklyLimits() {
   return apiRequest<NucleusWeeklyLimits>("/api/nucleus/projects/weekly-limits");

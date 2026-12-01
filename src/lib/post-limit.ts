@@ -21,6 +21,27 @@ function plainText(html: string) {
 // Cho phép tối đa 2 chữ chen giữa số và "post" ("original") hoặc giữa "per" và "week" ("campaign").
 const WEEKLY_PATTERN = /(\d{1,3})\s+(?:[a-z-]+\s+){0,2}?(?:posts?|tweets?|bài(?:\s*viết)?)\s*(?:per|a|each|every|\/|mỗi|một)\s*(?:[a-z-]+\s+){0,2}?(?:week|tuần)/i;
 
+function nameKey(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+// Tìm chiến dịch của dự án: ưu tiên dấu "--- Nucleus: slug ---" trong tài liệu, sau đó đến tên trùng hoặc tên bắt đầu bằng nhau.
+export function matchNucleusCampaign<T extends { id: string; slug: string | null; name: string }>(campaigns: T[], project: { name: string; documents: string }): T | null {
+  const marker = /--- Nucleus:\s*(\S+)\s*---/.exec(project.documents)?.[1]?.toLowerCase();
+  if (marker) {
+    const byMarker = campaigns.find((item) => (item.slug || "").toLowerCase() === marker || item.id.toLowerCase() === marker);
+    if (byMarker) return byMarker;
+  }
+  const key = nameKey(project.name);
+  if (key.length < 4) return null;
+  const exact = campaigns.find((item) => nameKey(item.name) === key);
+  if (exact) return exact;
+  return campaigns.find((item) => {
+    const other = nameKey(item.name);
+    return other.length >= 4 && (other.startsWith(key) || key.startsWith(other));
+  }) || null;
+}
+
 export function extractWeeklyPostLimit(details: Array<{ title: string; html: string }>): WeeklyPostLimit | null {
   const ordered = details
     .map((section, index) => ({ section, index }))

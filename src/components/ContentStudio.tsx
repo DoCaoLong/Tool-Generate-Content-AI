@@ -29,8 +29,8 @@ import { useAppStore } from "@/lib/app-store";
 import { apiRequest, ApiError } from "@/lib/http";
 import { buildContentPrompt, writingAngles } from "@/lib/prompt-builder";
 import { WeeklyPostsChip } from "@/components/NucleusPostProgress";
-import { countPostsThisWeek, extractWeeklyPostLimit } from "@/lib/post-limit";
-import { fetchNucleusDetail, nucleusCacheOptions, nucleusKeys } from "@/lib/nucleus-query";
+import { countPostsThisWeek, matchNucleusCampaign } from "@/lib/post-limit";
+import { fetchNucleusWeeklyLimits, nucleusCacheOptions, nucleusKeys } from "@/lib/nucleus-query";
 import { getKOLStyle } from "@/lib/kol-styles";
 import { styleDisplayName } from "@/lib/project-style-label";
 import { forgetBrowserAccessCode } from "@/lib/sorsa-access";
@@ -423,9 +423,8 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const activeProvider = useWatch({ control: form.control, name: "provider" });
   const activeKeywords = useWatch({ control: form.control, name: "keywords" });
   const projectDocuments = useWatch({ control: form.control, name: "documents" }) || "";
-  const nucleusSlug = /--- Nucleus:\s*(\S+)\s*---/.exec(projectDocuments)?.[1] || null;
-  const nucleusDetail = useQuery({ queryKey: nucleusKeys.detail(nucleusSlug || ""), queryFn: () => fetchNucleusDetail(nucleusSlug || ""), enabled: Boolean(nucleusSlug), ...nucleusCacheOptions });
-  const weeklyLimit = useMemo(() => (nucleusDetail.data?.project ? extractWeeklyPostLimit(nucleusDetail.data.project.details)?.limit ?? null : null), [nucleusDetail.data]);
+  const weeklyCampaigns = useQuery({ queryKey: nucleusKeys.weeklyLimits(), queryFn: fetchNucleusWeeklyLimits, ...nucleusCacheOptions, staleTime: 30 * 60_000 });
+  const weeklyLimit = useMemo(() => matchNucleusCampaign(weeklyCampaigns.data?.campaigns || [], { name: project.name, documents: projectDocuments })?.limit ?? null, [weeklyCampaigns.data, project.name, projectDocuments]);
   const weeklyCount = countPostsThisWeek(items.map((item) => item.createdAt));
   const keywordChips = useMemo(() => Array.from(new Set(activeKeywords.split(/[\n,]/).map((keyword) => keyword.trim()).filter(Boolean))), [activeKeywords]);
 

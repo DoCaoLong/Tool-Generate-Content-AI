@@ -2,6 +2,7 @@
 
 ## 2026-12-06
 
+- `/api/discover` ghi log phía server (`console.error`, xem bằng `pm2 logs`) khi không có key hoặc khi nhà cung cấp lỗi, kèm tên nhà cung cấp, mã HTTP và 200 ký tự đầu nội dung họ trả (không ghi key). `TwitterApisHttpError` giữ thêm `detail` cho việc này.
 - Đổi thứ tự ưu tiên key đọc bài X: key nhập ở Admin được dùng trước, `SORSA_API_KEY` và `TWITTERAPIS_API_KEY` trong `.env` chỉ là dự phòng (trước đó `.env` ghi đè Admin, nên key mới nhập ở Admin bị bỏ qua khi `.env` còn key cũ). Sửa ở `src/lib/x-provider.ts` và `src/lib/sorsa-key.ts`, nhãn ở trang Admin và README cập nhật theo.
 - `/api/discover`: khi nhà cung cấp chính (Sorsa hoặc TwitterAPIs) trả lỗi giới hạn (429, 402, 403 hoặc thông báo có "limit"/"quota") thì tự thử nhà cung cấp còn lại nếu đã cấu hình key. Nếu cả hai đều hết hạn mức, người dùng thấy thông báo tiếng Việt "Dịch vụ lấy bài viết đang quá tải hoặc đã hết hạn mức…" thay vì nguyên văn "Request limit exceeded".
 

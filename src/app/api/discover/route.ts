@@ -130,6 +130,13 @@ function mapTweets(tweets: SorsaTweet[], fallbackUsername: string) {
 
 const LIMIT_MESSAGE = "Dịch vụ lấy bài viết đang quá tải hoặc đã hết hạn mức. Hãy thử lại sau ít phút.";
 
+// Mô tả lỗi của nhà cung cấp để ghi log phía server (không chứa API key).
+function describeProviderError(error: unknown) {
+  if (error instanceof SorsaHttpError) return `HTTP ${error.status} ${error.data.message || ""}`.trim();
+  if (error instanceof TwitterApisHttpError) return `HTTP ${error.status} ${error.detail}`.trim();
+  return error instanceof Error ? error.message : "lỗi không rõ";
+}
+
 function isLimitStatus(status: number) {
   return status === 429 || status === 402 || status === 403;
 }
@@ -278,6 +285,7 @@ export async function POST(request: Request) {
     { provider: backupProvider, apiKey: resolveXApiKey(backupProvider, settings.keys) },
   ].filter((item) => item.apiKey);
   if (!candidates.length) {
+    console.error("[discover] Không có API key nào được cấu hình (Admin hoặc .env).");
     return errorResponse(settings.provider === "twitterapis" ? "TwitterAPIs API key chưa được cấu hình (env hoặc Admin)." : "API key lấy bài viết chưa được cấu hình (env hoặc Admin).", 503);
   }
 
@@ -362,6 +370,7 @@ export async function POST(request: Request) {
         break;
       } catch (error) {
         lastError = error;
+        console.error(`[discover] nhà cung cấp ${candidate.provider} lỗi: ${describeProviderError(error)}`);
         if (!isLimitError(error)) throw error;
       }
     }

@@ -3,9 +3,11 @@ import { normalizeSorsaAvatar } from "@/lib/sorsa-avatar";
 
 export class TwitterApisHttpError extends Error {
   status: number;
-  constructor(status: number) {
+  detail: string;
+  constructor(status: number, detail = "") {
     super("twitterapis");
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -115,11 +117,12 @@ function twitterGet(path: string, apiKey: string) {
       response.on("data", (chunk) => chunks.push(chunk as Buffer));
       response.on("end", () => {
         const status = response.statusCode || 500;
+        const raw = Buffer.concat(chunks).toString("utf8");
         if (status >= 400) {
-          reject(new TwitterApisHttpError(status));
+          reject(new TwitterApisHttpError(status, raw.replace(/\s+/g, " ").slice(0, 200)));
           return;
         }
-        resolve(parseBody(Buffer.concat(chunks).toString("utf8")));
+        resolve(parseBody(raw));
       });
     });
     request.on("timeout", () => {

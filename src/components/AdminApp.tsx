@@ -195,9 +195,9 @@ function KeysTab() {
       queryClient.invalidateQueries({ queryKey: ["admin-keys"] });
     },
   });
-  const options: Array<{ id: XProviderId; title: string; host: string; value: string; setValue: (value: string) => void; placeholder: string; fromEnv: boolean }> = [
-    { id: "sorsa", title: "Sorsa", host: "api.sorsa.io", value: sorsa, setValue: setSorsa, placeholder: query.data?.sorsa.hint || "Nhập Sorsa API key", fromEnv: query.data?.sorsa.fromEnv === true },
-    { id: "twitterapis", title: "TwitterAPIs", host: "api.twitterapis.com", value: twitterapis, setValue: setTwitterapis, placeholder: query.data?.twitterapis.hint || "Nhập TwitterAPIs API key", fromEnv: query.data?.twitterapis.fromEnv === true },
+  const options: Array<{ id: XProviderId; title: string; host: string; value: string; setValue: (value: string) => void; placeholder: string; fromEnv: boolean; stored: boolean }> = [
+    { id: "sorsa", title: "Sorsa", host: "api.sorsa.io", value: sorsa, setValue: setSorsa, placeholder: query.data?.sorsa.hint || "Nhập Sorsa API key", fromEnv: query.data?.sorsa.fromEnv === true, stored: Boolean(query.data?.sorsa.hint) },
+    { id: "twitterapis", title: "TwitterAPIs", host: "api.twitterapis.com", value: twitterapis, setValue: setTwitterapis, placeholder: query.data?.twitterapis.hint || "Nhập TwitterAPIs API key", fromEnv: query.data?.twitterapis.fromEnv === true, stored: Boolean(query.data?.twitterapis.hint) },
   ];
 
   return (
@@ -211,7 +211,7 @@ function KeysTab() {
               <input type="checkbox" className="mt-1 h-4 w-4 accent-slate-950" checked={selected === option.id} onChange={() => setProvider(option.id)} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium">{option.title}</span>
-                <span className="mt-0.5 block text-xs text-slate-500">{option.host}{option.fromEnv ? " · đang ưu tiên key môi trường" : ""}</span>
+                <span className="mt-0.5 block text-xs text-slate-500">{option.host}{option.fromEnv ? (option.stored ? " · key Admin ưu tiên hơn key môi trường" : " · đang dùng key môi trường") : ""}</span>
                 <Input className="mt-3 h-11 rounded-xl font-mono" type="password" placeholder={option.placeholder} value={option.value} onChange={(event) => option.setValue(event.target.value)} autoComplete="off" />
               </span>
             </span>

@@ -1,5 +1,10 @@
 # CHANGE_MEMORY
 
+## 2026-12-06
+
+- Đổi thứ tự ưu tiên key đọc bài X: key nhập ở Admin được dùng trước, `SORSA_API_KEY` và `TWITTERAPIS_API_KEY` trong `.env` chỉ là dự phòng (trước đó `.env` ghi đè Admin, nên key mới nhập ở Admin bị bỏ qua khi `.env` còn key cũ). Sửa ở `src/lib/x-provider.ts` và `src/lib/sorsa-key.ts`, nhãn ở trang Admin và README cập nhật theo.
+- `/api/discover`: khi nhà cung cấp chính (Sorsa hoặc TwitterAPIs) trả lỗi giới hạn (429, 402, 403 hoặc thông báo có "limit"/"quota") thì tự thử nhà cung cấp còn lại nếu đã cấu hình key. Nếu cả hai đều hết hạn mức, người dùng thấy thông báo tiếng Việt "Dịch vụ lấy bài viết đang quá tải hoặc đã hết hạn mức…" thay vì nguyên văn "Request limit exceeded".
+
 ## 2026-12-01
 
 - Badge "Tuần này x/N" ở composer không còn bắt buộc dự án phải gắn Nucleus bằng "Đưa brief vào dự án": nếu tài liệu không có dấu `--- Nucleus: slug ---` thì ghép theo tên dự án với tên chiến dịch đang mở (trùng hoặc bắt đầu bằng nhau, `matchNucleusCampaign` trong `src/lib/post-limit.ts`). `GET /api/nucleus/projects/weekly-limits` trả thêm `campaigns` (id, slug, tên, giới hạn) để ghép.

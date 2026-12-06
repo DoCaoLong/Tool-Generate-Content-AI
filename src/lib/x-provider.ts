@@ -23,8 +23,9 @@ export async function readXApiSettings() {
 }
 
 export function resolveXApiKey(provider: XProviderId, keys: { sorsa: string; twitterapis: string }) {
-  if (provider === "twitterapis") return (process.env.TWITTERAPIS_API_KEY || keys.twitterapis || "").trim();
-  return (process.env.SORSA_API_KEY || keys.sorsa || "").trim();
+  // Key nhập ở Admin được ưu tiên, biến môi trường chỉ là dự phòng khi Admin chưa có key.
+  if (provider === "twitterapis") return (keys.twitterapis || process.env.TWITTERAPIS_API_KEY || "").trim();
+  return (keys.sorsa || process.env.SORSA_API_KEY || "").trim();
 }
 
 export async function getXApiConfig(): Promise<XApiConfig> {

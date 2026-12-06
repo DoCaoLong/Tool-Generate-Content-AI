@@ -6,7 +6,7 @@ import { buildRadarQuery } from "@/lib/radar-query";
 import { errorResponse, requireUser } from "@/lib/server-utils";
 import { assertAppRequest, consumeDiscoverQuota, consumeRadarQuota, releaseRadar, reserveRadar, userOwnsRadarQuery } from "@/lib/x-api-guard";
 import { TwitterApisHttpError, searchTwitterApisWithRetry } from "@/lib/twitterapis";
-import { getXApiConfig } from "@/lib/x-provider";
+import { readXApiSettings, resolveXApiKey, type XApiConfig } from "@/lib/x-provider";
 
 dns.setDefaultResultOrder("ipv4first");
 
@@ -128,7 +128,20 @@ function mapTweets(tweets: SorsaTweet[], fallbackUsername: string) {
     }));
 }
 
+const LIMIT_MESSAGE = "Dịch vụ lấy bài viết đang quá tải hoặc đã hết hạn mức. Hãy thử lại sau ít phút.";
+
+function isLimitStatus(status: number) {
+  return status === 429 || status === 402 || status === 403;
+}
+
+function isLimitError(error: unknown) {
+  if (error instanceof SorsaHttpError) return isLimitStatus(error.status) || /limit|quota/i.test(error.data.message || "");
+  if (error instanceof TwitterApisHttpError) return isLimitStatus(error.status);
+  return false;
+}
+
 function sorsaError(status: number, data: SorsaResponse) {
+  if (isLimitStatus(status) || /limit|quota/i.test(data.message || "")) return errorResponse(LIMIT_MESSAGE, 429);
   const fallback = status === 400
     ? "Tham số tìm bài viết không hợp lệ."
     : status === 401
@@ -258,9 +271,14 @@ export async function POST(request: Request) {
     return errorResponse("Hãy nhập access code.", 403);
   }
 
-  const xApi = await getXApiConfig();
-  if (!xApi.apiKey) {
-    return errorResponse(xApi.provider === "twitterapis" ? "TwitterAPIs API key chưa được cấu hình (env hoặc Admin)." : "API key lấy bài viết chưa được cấu hình (env hoặc Admin).", 503);
+  const settings = await readXApiSettings();
+  const backupProvider: XApiConfig["provider"] = settings.provider === "twitterapis" ? "sorsa" : "twitterapis";
+  const candidates: XApiConfig[] = [
+    { provider: settings.provider, apiKey: resolveXApiKey(settings.provider, settings.keys) },
+    { provider: backupProvider, apiKey: resolveXApiKey(backupProvider, settings.keys) },
+  ].filter((item) => item.apiKey);
+  if (!candidates.length) {
+    return errorResponse(settings.provider === "twitterapis" ? "TwitterAPIs API key chưa được cấu hình (env hoặc Admin)." : "API key lấy bài viết chưa được cấu hình (env hoặc Admin).", 503);
   }
 
   const username = parsed.data.username;
@@ -318,22 +336,36 @@ export async function POST(request: Request) {
     queryLabel = query;
   }
 
-  let data: SorsaResponse;
-  try {
+  const fetchFrom = async (xApi: XApiConfig): Promise<SorsaResponse> => {
     if (xApi.provider === "twitterapis") {
       const searchQuery = endpoint === "mentions" && projectHandle ? `@${projectHandle} -filter:retweets` : String(body.query);
       const order = endpoint === "mentions" ? mentionOrder : String(body.order || "latest");
-      data = await searchTwitterApisWithRetry(searchQuery, order, parsed.data.nextCursor, xApi.apiKey);
-    } else {
+      return searchTwitterApisWithRetry(searchQuery, order, parsed.data.nextCursor, xApi.apiKey);
+    }
+    try {
+      return await sorsaPostWithRetry(endpoint, body, xApi.apiKey);
+    } catch (error) {
+      const mentionsDown = error instanceof Error && error.message === "connect" || error instanceof SorsaHttpError && (error.status === 404 || error.status >= 500);
+      const fallback = endpoint === "mentions" && projectHandle && mentionsDown;
+      if (!fallback) throw error;
+      return sorsaPostWithRetry("search-tweets", { query: `@${projectHandle} -filter:retweets`, order: mentionOrder, ...cursor }, xApi.apiKey);
+    }
+  };
+
+  let data: SorsaResponse | null = null;
+  try {
+    // Hết hạn mức hoặc bị giới hạn tốc độ ở nhà cung cấp chính thì thử nhà cung cấp còn lại (nếu đã cấu hình key).
+    let lastError: unknown;
+    for (const candidate of candidates) {
       try {
-        data = await sorsaPostWithRetry(endpoint, body, xApi.apiKey);
+        data = await fetchFrom(candidate);
+        break;
       } catch (error) {
-        const mentionsDown = error instanceof Error && error.message === "connect" || error instanceof SorsaHttpError && (error.status === 404 || error.status >= 500);
-        const fallback = endpoint === "mentions" && projectHandle && mentionsDown;
-        if (!fallback) throw error;
-        data = await sorsaPostWithRetry("search-tweets", { query: `@${projectHandle} -filter:retweets`, order: mentionOrder, ...cursor }, xApi.apiKey);
+        lastError = error;
+        if (!isLimitError(error)) throw error;
       }
     }
+    if (!data) throw lastError;
   } catch (error) {
     if (radar) await releaseRadar(auth.user.id, radarQuery).catch(() => undefined);
     return discoverError(error);

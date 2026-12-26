@@ -13,7 +13,32 @@ export interface GenerateOptions {
 export interface GenerateResponse {
     success: boolean;
     content?: string;
+    /** AI dừng vì chạm giới hạn token, nên nội dung có thể chưa viết hết. */
+    truncated?: boolean;
     error?: string;
+}
+
+// Với model có suy luận, phần suy luận cũng tính vào giới hạn này, nên để rộng hơn độ dài bài thật.
+const MAX_OUTPUT_TOKENS = 8192;
+
+function finishGeneration(providerName: string, content: string | undefined, truncated: boolean): GenerateResponse {
+    if (content?.trim()) return { success: true, content, truncated };
+    return {
+        success: false,
+        error: truncated
+            ? `${providerName} dùng hết giới hạn token trước khi viết được bài. Hãy chọn độ dài ngắn hơn hoặc model khác.`
+            : `${providerName} không trả về nội dung. Hãy thử lại hoặc chọn model khác.`,
+    };
+}
+
+function failGeneration(providerName: string, error: unknown): GenerateResponse {
+    // fetch ném TypeError khi mất mạng hoặc bị chặn, trình duyệt chỉ ghi "Failed to fetch".
+    if (error instanceof TypeError) return { success: false, error: `Không kết nối được tới ${providerName}. Hãy kiểm tra mạng rồi thử lại.` };
+    return { success: false, error: error instanceof Error ? error.message : `${providerName} gặp lỗi không rõ.` };
+}
+
+function missingKey(providerName: string): GenerateResponse {
+    return { success: false, error: `Chưa có API key cho ${providerName}.` };
 }
 
 function buildOpenAICompatibleTokenConfig(
@@ -51,10 +76,7 @@ async function generateWithOpenAICompatibleApi(
     const { apiKey, model, prompt, providerName, endpoint, extraHeaders } = options;
 
     if (!apiKey) {
-        return {
-            success: false,
-            error: `API key is required for ${providerName}`,
-        };
+        return missingKey(providerName);
     }
 
     try {
@@ -79,7 +101,7 @@ async function generateWithOpenAICompatibleApi(
                     },
                 ],
                 ...buildOpenAICompatibleSamplingConfig(providerName),
-                ...buildOpenAICompatibleTokenConfig(providerName, 2048),
+                ...buildOpenAICompatibleTokenConfig(providerName, MAX_OUTPUT_TOKENS),
             }),
         });
 
@@ -92,24 +114,10 @@ async function generateWithOpenAICompatibleApi(
         }
 
         const data = await response.json();
-        const content = data.choices?.[0]?.message?.content;
-
-        if (!content) {
-            return {
-                success: false,
-                error: `No content generated from ${providerName} API`,
-            };
-        }
-
-        return {
-            success: true,
-            content,
-        };
+        const choice = data.choices?.[0];
+        return finishGeneration(providerName, choice?.message?.content, choice?.finish_reason === "length");
     } catch (error) {
-        return {
-            success: false,
-            error: error instanceof Error ? error.message : "Unknown error occurred",
-        };
+        return failGeneration(providerName, error);
     }
 }
 
@@ -122,10 +130,7 @@ export async function generateWithGemini(
     const { apiKey, model, prompt } = options;
 
     if (!apiKey) {
-        return {
-            success: false,
-            error: "API key is required for Gemini",
-        };
+        return missingKey("Gemini");
     }
 
     try {
@@ -148,7 +153,7 @@ export async function generateWithGemini(
                     ],
                     generationConfig: {
                         temperature: 0.7,
-                        maxOutputTokens: 2048,
+                        maxOutputTokens: MAX_OUTPUT_TOKENS,
                     },
                 }),
             }
@@ -163,24 +168,12 @@ export async function generateWithGemini(
         }
 
         const data = await response.json();
-        const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-        if (!content) {
-            return {
-                success: false,
-                error: "No content generated from Gemini API",
-            };
-        }
-
-        return {
-            success: true,
-            content,
-        };
+        const candidate = data.candidates?.[0];
+        const parts: Array<{ text?: string; thought?: boolean }> = candidate?.content?.parts || [];
+        const content = parts.filter((part) => !part.thought).map((part) => part.text || "").join("");
+        return finishGeneration("Gemini", content, candidate?.finishReason === "MAX_TOKENS");
     } catch (error) {
-        return {
-            success: false,
-            error: error instanceof Error ? error.message : "Unknown error occurred",
-        };
+        return failGeneration("Gemini", error);
     }
 }
 
@@ -234,7 +227,7 @@ export async function generateWithOpenRouter(options: GenerateOptions): Promise<
 /** Generate content using Anthropic's Messages API. */
 export async function generateWithAnthropic(options: GenerateOptions): Promise<GenerateResponse> {
     const { apiKey, model, prompt } = options;
-    if (!apiKey) return { success: false, error: "API key is required for Anthropic" };
+    if (!apiKey) return missingKey("Anthropic");
 
     try {
         const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -247,7 +240,7 @@ export async function generateWithAnthropic(options: GenerateOptions): Promise<G
             },
             body: JSON.stringify({
                 model,
-                max_tokens: 2048,
+                max_tokens: MAX_OUTPUT_TOKENS,
                 system: "You are a helpful content writer. Follow the instructions in the user message exactly.",
                 messages: [{ role: "user", content: JSON.stringify(prompt, null, 2) }],
             }),
@@ -255,9 +248,9 @@ export async function generateWithAnthropic(options: GenerateOptions): Promise<G
         const data = await response.json().catch(() => ({}));
         if (!response.ok) return { success: false, error: data.error?.message || `API error: ${response.status}` };
         const content = data.content?.filter((item: { type?: string }) => item.type === "text").map((item: { text?: string }) => item.text || "").join("\n").trim();
-        return content ? { success: true, content } : { success: false, error: "No content generated from Anthropic API" };
+        return finishGeneration("Anthropic", content, data.stop_reason === "max_tokens");
     } catch (error) {
-        return { success: false, error: error instanceof Error ? error.message : "Unknown error occurred" };
+        return failGeneration("Anthropic", error);
     }
 }
 

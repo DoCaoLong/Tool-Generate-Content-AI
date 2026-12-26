@@ -19,3 +19,13 @@ export const providerModels: Record<Provider, string[]> = {
 };
 
 export const providers = Object.keys(providerLabels) as Provider[];
+
+// Bản cũ chỉ lưu một key chung. Đoán key đó thuộc nhà cung cấp nào theo tiền tố, không rõ thì theo nhà cung cấp đang chọn.
+export function guessKeyProvider(apiKey: string, current: Provider): Provider {
+  if (apiKey.startsWith("sk-ant-")) return "anthropic";
+  if (apiKey.startsWith("sk-or-")) return "openrouter";
+  if (apiKey.startsWith("xai-")) return "xai";
+  if (apiKey.startsWith("AIza")) return "gemini";
+  if (apiKey.startsWith("sk-")) return current === "deepseek" ? "deepseek" : "openai";
+  return current;
+}

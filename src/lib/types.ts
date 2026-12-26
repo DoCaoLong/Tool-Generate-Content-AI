@@ -167,5 +167,6 @@ export interface Generation {
   projectId: string;
   input: GenerationInput;
   output: string;
+  truncated?: boolean;
   createdAt: string;
 }

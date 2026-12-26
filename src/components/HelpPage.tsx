@@ -2,7 +2,7 @@ import { Atom, BookOpen, CircleHelp, KeyRound, Search } from "lucide-react";
 
 export default function HelpPage() {
   const items = [
-    { icon: BookOpen, title: "Tạo nội dung", text: "Chọn dự án, chế độ Viết mới hoặc Viết lại, sau đó nhập brief và gửi." },
+    { icon: BookOpen, title: "Tạo nội dung", text: "Chọn dự án, chế độ Viết mới hoặc Viết lại, sau đó nhập ý tưởng (Viết mới) hoặc dán bài gốc (Viết lại) vào ô nhập và gửi." },
     { icon: Search, title: "Khám phá phong cách", text: "Nhập username tác giả hoặc tên/@handle dự án, chọn bài mẫu rồi lưu thành phong cách cá nhân." },
     { icon: Atom, title: "Nucleus InfoFi", text: "Xem các chiến dịch đang mở trên Nucleus, thưởng, điều kiện và hướng dẫn đóng góp." },
     { icon: KeyRound, title: "Cấu hình API", text: "Mở Cài đặt từ menu tài khoản để lưu API key và provider mặc định." },

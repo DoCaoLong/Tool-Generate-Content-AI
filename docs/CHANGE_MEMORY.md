@@ -1,7 +1,21 @@
 # CHANGE_MEMORY
 
+## 2026-12-25
+
+- Bảo mật: nâng Next.js 16.3.5 → 16.5.3, sharp 0.35.4 → 0.35.6, driver MongoDB 7.6.0 → 7.10.1 (lỗ hổng chạy mã từ xa qua bộ xử lý ảnh, GHSA-2464-fhr4-w9xw). Bỏ `images.remotePatterns` cho S3 vì `next/image` chỉ dùng cho ảnh nội bộ. `npm audit` còn báo zod và i18next, cần nâng bản lớn nên chưa làm.
+- Bài AI đã viết xong không bị mất khi lưu lịch sử lỗi: giữ ở trình duyệt (`src/lib/unsaved-store.ts`), hiện trong khung chat với nút Lưu lại, Sao chép, Bỏ, và tự lưu lại khi mở lại trang. Trước khi gọi AI, client kiểm tra phiên đăng nhập và kiểm tra độ dài bằng `src/lib/generation-schema.ts`, dùng chung với server.
+- Bản nháp ở ô nhập được giữ theo dự án và chế độ (`src/lib/drafts.ts`, localStorage), không mất khi đổi tab Viết mới/Viết lại, sang trang khác hoặc tải lại.
+- Giới hạn token mỗi bài tăng từ 2.048 lên 8.192. Bài bị cắt vì hết token có cảnh báo và lưu cờ `truncated` trên generation. Lỗi gọi AI hiển thị tiếng Việt.
+- Mỗi nhà cung cấp AI lưu một API key riêng (`apiKeys` trong `app-store`, version 1). Key chung của bản cũ được chuyển sang nhà cung cấp đoán theo tiền tố key.
+- Dưới 1280px bảng Tuỳ chọn nội dung là ngăn kéo, mặc định đóng, bấm ra ngoài để đóng. Từ 1280px vẫn mở sẵn bên cạnh.
+- Composer: gộp chọn nhà cung cấp và model thành một ô, đưa Góc viết và Mức sáng tạo vào một nút, không còn cắt chữ. Header hiện tiêu đề trang trên điện thoại (trừ trang dự án).
+- Chế độ Viết lại: dán bài gốc thẳng vào ô nhập chính, bỏ trường "Nội dung cần viết lại" ở bảng tuỳ chọn. Lời dặn thêm dùng trường "Hướng dẫn thêm". Chỉ bắt buộc bài gốc (tối đa 30.000 ký tự), không cần chủ đề, rule hay phong cách. Lịch sử hiện bài gốc trong bong bóng người dùng.
+- Prompt viết lại luôn giao việc viết lại `source_material`, kể cả khi không có chủ đề (trước đó thiếu chủ đề thì prompt chuyển sang viết từ rule và tài liệu, ảnh hưởng cả "Viết từ bài mới nhất").
+- Nút "Viết lại bài này" ở Radar không còn tự mở bảng tuỳ chọn.
+
 ## 2026-12-06
 
+- `/api/discover`: nhà cung cấp trả 5xx (ví dụ TwitterAPIs `503 no_capacity`, "Read capacity is temporarily unavailable", `retry_after_seconds: 30`) hoặc không kết nối được thì cũng tự thử nhà cung cấp còn lại khi đã có key (trước đó chỉ lỗi giới hạn mới chuyển). TwitterAPIs yêu cầu chờ hơn 5 giây thì không thử lại cục bộ nữa; phản hồi lỗi kèm header `Retry-After` và thông báo tiếng Việt chung, không nêu tên nhà cung cấp.
 - `/api/discover` ghi log phía server (`console.error`, xem bằng `pm2 logs`) khi không có key hoặc khi nhà cung cấp lỗi, kèm tên nhà cung cấp, mã HTTP và 200 ký tự đầu nội dung họ trả (không ghi key). `TwitterApisHttpError` giữ thêm `detail` cho việc này.
 - Đổi thứ tự ưu tiên key đọc bài X: key nhập ở Admin được dùng trước, `SORSA_API_KEY` và `TWITTERAPIS_API_KEY` trong `.env` chỉ là dự phòng (trước đó `.env` ghi đè Admin, nên key mới nhập ở Admin bị bỏ qua khi `.env` còn key cũ). Sửa ở `src/lib/x-provider.ts` và `src/lib/sorsa-key.ts`, nhãn ở trang Admin và README cập nhật theo.
 - `/api/discover`: khi nhà cung cấp chính (Sorsa hoặc TwitterAPIs) trả lỗi giới hạn (429, 402, 403 hoặc thông báo có "limit"/"quota") thì tự thử nhà cung cấp còn lại nếu đã cấu hình key. Nếu cả hai đều hết hạn mức, người dùng thấy thông báo tiếng Việt "Dịch vụ lấy bài viết đang quá tải hoặc đã hết hạn mức…" thay vì nguyên văn "Request limit exceeded".

@@ -10,7 +10,7 @@ import { PostLimitBadge, PostProgressCard, useWeeklyPostCount } from "@/componen
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { useAppStore } from "@/lib/app-store";
+import { isWideScreen, useAppStore } from "@/lib/app-store";
 import { apiRequest } from "@/lib/http";
 import { extractWeeklyPostLimit } from "@/lib/post-limit";
 import { applyNucleusOptions, findExistingStudioProject, nucleusFieldLabels, nucleusXUsername } from "@/lib/nucleus-brief";
@@ -440,7 +440,7 @@ function NucleusDetail({ slug }: { slug: string }) {
     onSuccess: async ({ projectId }) => {
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       setSelectedProjectId(projectId);
-      setOptionsOpen(true);
+      setOptionsOpen(isWideScreen());
       router.push(`/projects/${projectId}/new`);
     },
   });

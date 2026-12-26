@@ -4,10 +4,14 @@ import { normalizeSorsaAvatar } from "@/lib/sorsa-avatar";
 export class TwitterApisHttpError extends Error {
   status: number;
   detail: string;
+  retryAfter: number;
   constructor(status: number, detail = "") {
     super("twitterapis");
     this.status = status;
     this.detail = detail;
+    // Nhà cung cấp trả JSON như {"error":"no_capacity","retry_after_seconds":30} khi tạm hết dung lượng.
+    const seconds = Number(/"retry_after_seconds"\s*:\s*(\d+)/.exec(detail)?.[1] || 0);
+    this.retryAfter = Number.isFinite(seconds) ? seconds : 0;
   }
 }
 
@@ -139,6 +143,8 @@ function sleep(ms: number) {
 }
 
 function isRetryable(error: unknown) {
+  // Họ yêu cầu chờ vài chục giây thì thử lại ngay sau 1 đến 2 giây chỉ tốn thời gian, để route chuyển sang nguồn khác.
+  if (error instanceof TwitterApisHttpError && error.retryAfter > 5) return false;
   if (error instanceof TwitterApisHttpError) return error.status === 429 || error.status >= 500;
   return error instanceof Error && error.message === "connect-twitterapis";
 }

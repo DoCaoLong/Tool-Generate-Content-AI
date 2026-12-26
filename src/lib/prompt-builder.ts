@@ -42,12 +42,12 @@ export function buildContentPrompt(input: GenerationInput & { recentOpenings?: s
   const hasStyle = Boolean(input.kolStyle || input.discoveredStyle || input.libraryStyle);
   return {
     mode: input.mode,
-    task: brief
-      ? input.mode === "rewrite"
-        ? "Rewrite the source material into a polished piece of content. Preserve its core meaning while improving clarity, flow, and style."
-        : "Create a completely new, polished piece of content from the user's brief."
-      : "The user did not type a topic. Write the finished piece from the mandatory rules and reference documents. If a writing style is attached, follow that style closely. Do not ask the user for a topic or idea.",
-    brief: brief || "No separate topic was provided. Use the mandatory rules and reference documents as the assignment.",
+    task: input.mode === "rewrite"
+      ? "Rewrite the source material into a polished piece of content. Preserve its core meaning while improving clarity, flow, and style."
+      : brief
+        ? "Create a completely new, polished piece of content from the user's brief."
+        : "The user did not type a topic. Write the finished piece from the mandatory rules and reference documents. If a writing style is attached, follow that style closely. Do not ask the user for a topic or idea.",
+    brief: brief || (input.mode === "rewrite" ? "Rewrite the source material. Rules, reference documents, and custom instructions only guide how to rewrite it." : "No separate topic was provided. Use the mandatory rules and reference documents as the assignment."),
     source_material: input.sourceText || undefined,
     reference_documents: input.documents || undefined,
     requirements: {
@@ -105,7 +105,7 @@ export function buildContentPrompt(input: GenerationInput & { recentOpenings?: s
       "Never start the post with an @mention. The first word of the post must not be an @handle.",
       "Write in plain text only. Do not use markdown emphasis such as **bold**, __bold__, *italic*, or any asterisks or underscores to highlight words, and do not bold text in any other way.",
       "Return only the finished content, without explaining your process.",
-      !brief ? "Do not ask for a topic. Produce the piece from the rules and reference documents." : "",
+      !brief && input.mode !== "rewrite" ? "Do not ask for a topic. Produce the piece from the rules and reference documents." : "",
       hasStyle ? "When a writing style is present, stay tightly aligned with it instead of falling back to a generic voice." : "",
     ].filter(Boolean),
   };

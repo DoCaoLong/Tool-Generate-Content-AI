@@ -1,43 +1,14 @@
 import { z } from "zod";
+import { generationInputSchema } from "@/lib/generation-schema";
 import { getDb } from "@/lib/mongodb";
 import { errorResponse, parseObjectId, requireUser } from "@/lib/server-utils";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 
-const inputSchema = z.object({
-  mode: z.enum(["new", "rewrite"]).default("new"),
-  kolStyle: z.object({
-    id: z.string().max(100),
-    name: z.string().max(100),
-    instruction: z.string().max(5000),
-  }).nullable().default(null),
-  discoveredStyle: z.object({
-    username: z.string().max(30),
-    projectName: z.string().max(120),
-    samples: z.array(z.object({ id: z.string().max(100), text: z.string().max(5000) })).min(1).max(20),
-  }).nullable().default(null),
-  libraryStyle: z.object({
-    id: z.string().max(100),
-    name: z.string().max(100),
-    instruction: z.string().max(5000),
-    samples: z.array(z.object({ id: z.string().max(100), text: z.string().max(5000) })).max(20),
-  }).nullable().default(null),
-  topic: z.string().trim().min(1).max(5000),
-  sourceText: z.string().max(30000).default(""),
-  rules: z.string().max(5000).default(""),
-  documents: z.string().max(50000).default(""),
-  keywords: z.string().max(1000).default(""),
-  language: z.string().max(40),
-  tone: z.string().max(60),
-  length: z.string().max(40),
-  customInstructions: z.string().max(4000).default(""),
-  provider: z.enum(["openai", "gemini", "deepseek", "anthropic", "xai", "openrouter"]),
-  model: z.string().max(100),
-});
-
 const createSchema = z.object({
-  input: inputSchema,
+  input: generationInputSchema,
   output: z.string().min(1).max(100000),
+  truncated: z.boolean().default(false),
 });
 
 async function ownedProject(projectId: string, userId: string) {
@@ -68,6 +39,7 @@ export async function GET(_: Request, context: RouteContext) {
       projectId: project.id.toHexString(),
       input: item.input,
       output: item.output,
+      truncated: item.truncated === true,
       createdAt: item.createdAt.toISOString(),
     })),
   });
@@ -80,7 +52,7 @@ export async function POST(request: Request, context: RouteContext) {
   if (!project) return errorResponse("Không tìm thấy dự án.", 404);
 
   const parsed = createSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return errorResponse("Nội dung lưu lịch sử chưa hợp lệ.");
+  if (!parsed.success) return errorResponse(`Nội dung lưu lịch sử chưa hợp lệ. ${parsed.error.issues[0]?.message || ""}`.trim());
 
   const createdAt = new Date();
   const result = await project.db.collection("generations").insertOne({

@@ -141,6 +141,13 @@ function isLimitStatus(status: number) {
   return status === 429 || status === 402 || status === 403;
 }
 
+// Lỗi nên chuyển sang nhà cung cấp còn lại: hết hạn mức, nhà cung cấp lỗi 5xx (gồm "tạm hết dung lượng") hoặc không kết nối được.
+function isFailoverError(error: unknown) {
+  if (isLimitError(error)) return true;
+  if (error instanceof SorsaHttpError || error instanceof TwitterApisHttpError) return error.status >= 500;
+  return error instanceof Error && (error.message === "connect" || error.message === "connect-twitterapis");
+}
+
 function isLimitError(error: unknown) {
   if (error instanceof SorsaHttpError) return isLimitStatus(error.status) || /limit|quota/i.test(error.data.message || "");
   if (error instanceof TwitterApisHttpError) return isLimitStatus(error.status);
@@ -249,13 +256,17 @@ function twitterApisError(status: number) {
             : status === 429
               ? "Đang vượt giới hạn TwitterAPIs. Hãy thử lại sau ít phút."
               : status >= 500
-                ? "TwitterAPIs đang lỗi. Hãy thử lại sau."
+                ? "Dịch vụ lấy bài viết tạm thời không đủ dung lượng hoặc đang lỗi. Hãy thử lại sau ít phút."
                 : "Không thể lấy dữ liệu từ TwitterAPIs.";
   return errorResponse(fallback, status >= 400 && status < 600 ? status : 502);
 }
 
 function discoverError(error: unknown) {
-  if (error instanceof TwitterApisHttpError) return twitterApisError(error.status);
+  if (error instanceof TwitterApisHttpError) {
+    const response = twitterApisError(error.status);
+    if (error.retryAfter > 0) response.headers.set("Retry-After", String(error.retryAfter));
+    return response;
+  }
   if (error instanceof Error && error.message === "connect-twitterapis") return errorResponse("Không thể kết nối đến TwitterAPIs. Hãy thử lại sau.", 502);
   if (error instanceof SorsaHttpError) return sorsaError(error.status, error.data);
   if (error instanceof Error && error.message === "connect") return errorResponse("Không thể kết nối đến dịch vụ lấy bài viết. Hãy thử lại sau.", 502);
@@ -371,7 +382,7 @@ export async function POST(request: Request) {
       } catch (error) {
         lastError = error;
         console.error(`[discover] nhà cung cấp ${candidate.provider} lỗi: ${describeProviderError(error)}`);
-        if (!isLimitError(error)) throw error;
+        if (!isFailoverError(error)) throw error;
       }
     }
     if (!data) throw lastError;

@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { generateWithProvider } from "@/lib/api-client";
-import { useAppStore } from "@/lib/app-store";
+import { selectActiveApiKey, useAppStore } from "@/lib/app-store";
 import { ApiError, apiRequest } from "@/lib/http";
 import { commitWritingStyle } from "@/lib/writing-style-client";
 import { getKOLInitials, kolAvatarSrc, kolStyles, type KOLStyle } from "@/lib/kol-styles";
@@ -100,7 +100,7 @@ export default function StyleLibraryPage() {
   const [styleToDelete, setStyleToDelete] = useState<SavedStyle | null>(null);
   const provider = useAppStore((state) => state.provider);
   const model = useAppStore((state) => state.model);
-  const apiKey = useAppStore((state) => state.apiKey);
+  const apiKey = useAppStore(selectActiveApiKey);
   const selectedKolId = useAppStore((state) => state.selectedKolId);
   const selectedSavedStyleId = useAppStore((state) => state.selectedSavedStyleId);
   const stylesQuery = useQuery({ queryKey: ["styles"], queryFn: () => apiRequest<{ styles: SavedStyle[] }>("/api/styles") });

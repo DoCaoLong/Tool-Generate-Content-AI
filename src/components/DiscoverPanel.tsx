@@ -192,7 +192,6 @@ export default function DiscoverPanel() {
     const state = useAppStore.getState();
     state.setPendingRewrite({ projectId, text });
     state.setComposerMode("rewrite");
-    state.setOptionsOpen(true);
     state.setSelectedProjectId(projectId);
     router.push(`/projects/${projectId}/rewrite`);
   };

@@ -1,13 +1,14 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Compass, Copy, FileText, Folder, Menu, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, Send, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronLeft, Compass, Copy, FileText, Folder, Menu, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RotateCcw, Send, SlidersHorizontal, Sparkles, Trash2, TriangleAlert, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FormProvider, useForm, useFormContext, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { usePathname, useRouter } from "next/navigation";
 import Image from "next/image";
+import Link from "next/link";
 import AuthScreen from "@/components/AuthScreen";
 import DiscoverPanel from "@/components/DiscoverPanel";
 import NucleusPanel from "@/components/NucleusPanel";
@@ -24,8 +25,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { generateWithAnthropic, generateWithDeepSeek, generateWithGemini, generateWithOpenAI, generateWithOpenRouter, generateWithXAI } from "@/lib/api-client";
-import { useAppStore } from "@/lib/app-store";
+import { generateWithProvider } from "@/lib/api-client";
+import { isWideScreen, selectActiveApiKey, useAppStore, WIDE_SCREEN_QUERY, type ApiKeys } from "@/lib/app-store";
+import { clearDrafts, readDraft, writeDraft } from "@/lib/drafts";
+import { generationInputSchema, MAX_SOURCE_LENGTH, type GenerationPayload } from "@/lib/generation-schema";
 import { apiRequest, ApiError } from "@/lib/http";
 import { buildContentPrompt, writingAngles } from "@/lib/prompt-builder";
 import { WeeklyPostsChip } from "@/components/NucleusPostProgress";
@@ -37,8 +40,11 @@ import { forgetBrowserAccessCode } from "@/lib/sorsa-access";
 import { displayWritingStyle, emptyWritingStyle, writingStyleChosen, writingStyleEqual } from "@/lib/writing-style";
 import { applyWritingStyle, bindWritingProject, commitWritingStyle, saveProjectWritingStyle } from "@/lib/writing-style-client";
 import { providerLabels, providerModels, providers } from "@/lib/providers";
+import { useUnsavedStore, type UnsavedGeneration } from "@/lib/unsaved-store";
 import { prefetchNucleusList } from "@/lib/nucleus-query";
 import type { DiscoveredTweet, Generation, Project, ProjectContentOptions, ProjectWritingStyle, Provider, SavedStyle, UserProfile } from "@/lib/types";
+
+const REWRITE_TOPIC = "Viết lại nội dung đã nhập.";
 
 const formSchema = z.object({
   mode: z.enum(["new", "rewrite"]),
@@ -62,8 +68,9 @@ const formSchema = z.object({
   model: z.string().min(1),
   apiKey: z.string().min(1, "Bạn cần nhập API key."),
 }).superRefine((values, context) => {
-  if (values.mode === "rewrite" && !values.sourceText.trim()) {
-    context.addIssue({ code: "custom", path: ["sourceText"], message: "Chế độ viết lại cần có nội dung nguồn." });
+  if (values.mode === "rewrite") {
+    if (!values.sourceText.trim()) context.addIssue({ code: "custom", path: ["sourceText"], message: "Hãy dán nội dung cần viết lại vào ô nhập." });
+    return;
   }
   const hasStyle = Boolean(values.kolStyle || values.discoveredStyle || values.libraryStyle);
   const hasMaterial = Boolean(values.rules.trim() || values.documents.trim() || hasStyle);
@@ -72,7 +79,8 @@ const formSchema = z.object({
   }
 });
 
-function fallbackTopic(values: Pick<ComposerValues, "rules" | "documents" | "kolStyle" | "discoveredStyle" | "libraryStyle">) {
+function fallbackTopic(values: Pick<ComposerValues, "mode" | "rules" | "documents" | "kolStyle" | "discoveredStyle" | "libraryStyle">) {
+  if (values.mode === "rewrite") return REWRITE_TOPIC;
   const hasRules = Boolean(values.rules.trim() || values.documents.trim());
   const hasStyle = Boolean(values.kolStyle || values.discoveredStyle || values.libraryStyle);
   if (hasRules && hasStyle) return "Viết theo rule, tài liệu và bám sát phong cách đã chọn.";
@@ -83,7 +91,23 @@ function fallbackTopic(values: Pick<ComposerValues, "rules" | "documents" | "kol
 
 type ComposerValues = z.infer<typeof formSchema>;
 
+// Dữ liệu sẽ lưu vào lịch sử. Ném lỗi khi server chắc chắn từ chối, để không gọi AI rồi mất bài.
+function generationPayload(values: ComposerValues): GenerationPayload {
+  const parsed = generationInputSchema.safeParse({ ...values, topic: values.topic.trim() || fallbackTopic(values) });
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message || "Nội dung chưa hợp lệ.");
+  return parsed.data;
+}
+
+function saveGeneration(projectId: string, item: Pick<UnsavedGeneration, "input" | "output" | "truncated">) {
+  return apiRequest<{ generation: Generation }>(`/api/projects/${projectId}/generations`, { method: "POST", body: JSON.stringify({ input: item.input, output: item.output, truncated: item.truncated }) });
+}
+
+function isSessionExpired(error: unknown) {
+  return error instanceof ApiError && error.status === 401;
+}
+
 const projectOptionFieldNames: Array<keyof ProjectContentOptions> = ["keywords", "rules", "documents", "language", "tone", "length", "customInstructions", "writeFromLatest", "latestMention"];
+const tuningSelectClass = "h-10 w-full rounded-xl border border-slate-200 bg-white pl-3 text-sm font-normal text-slate-800 outline-none focus:border-emerald-400";
 const quickSelectClass = "h-8 w-full truncate rounded-lg border border-slate-200 bg-slate-50 pl-2 pr-6 text-[11px] text-slate-700 outline-none focus:border-emerald-400";
 const toneOptions = [
   ["natural", "Tự nhiên"],
@@ -145,6 +169,14 @@ function Workspace({ user }: { user: UserProfile }) {
   const selectedKolId = useAppStore((state) => state.selectedKolId);
   const discoveredStyle = useAppStore((state) => state.discoveredStyle);
   const selectedSavedStyleId = useAppStore((state) => state.selectedSavedStyleId);
+  useEffect(() => {
+    // Thu hẹp cửa sổ hoặc xoay máy: đóng bảng tuỳ chọn để nó không che ô viết bài.
+    const query = window.matchMedia(WIDE_SCREEN_QUERY);
+    const onChange = (event: MediaQueryListEvent) => { if (!event.matches) setOptionsOpen(false); };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, [setOptionsOpen]);
+  const removeUnsavedProject = useUnsavedStore((state) => state.removeProject);
   const [homeWriting] = useState(() => {
     const state = useAppStore.getState();
     const chosen = Boolean(state.selectedKolId || state.selectedSavedStyleId || state.discoveredStyle);
@@ -231,7 +263,7 @@ function Workspace({ user }: { user: UserProfile }) {
 
   const removeProject = useMutation({
     mutationFn: (id: string) => apiRequest<{ ok: true }>(`/api/projects/${id}`, { method: "DELETE" }),
-    onSuccess: (_, id) => { if (selectedProjectId === id) { setSelectedProjectId(null); router.push("/projects"); } setProjectToDelete(null); queryClient.invalidateQueries({ queryKey: ["projects"] }); },
+    onSuccess: (_, id) => { clearDrafts(id); removeUnsavedProject(id); if (selectedProjectId === id) { setSelectedProjectId(null); router.push("/projects"); } setProjectToDelete(null); queryClient.invalidateQueries({ queryKey: ["projects"] }); },
   });
 
   return (
@@ -272,7 +304,7 @@ function Workspace({ user }: { user: UserProfile }) {
 
       <div className={`flex h-full flex-col transition-[margin] duration-200 ${sidebarCollapsed ? "md:ml-[72px]" : "md:ml-[280px]"} ${isProjectRoute && activeProject && optionsOpen ? "xl:mr-[340px]" : ""}`}>
         <header className="relative flex h-16 shrink-0 items-center justify-between border-b border-slate-200/80 bg-[#f7f7f4]/90 px-4 backdrop-blur md:px-6">
-          <div className="flex min-w-0 items-center gap-3"><button className="rounded-lg p-2 hover:bg-slate-200 md:hidden" onClick={() => setSidebarOpen(true)}><Menu className="h-5 w-5" /></button><button className="hidden rounded-lg p-2 hover:bg-slate-200 md:grid" aria-label={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"} title={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}</button><div className="hidden min-w-0 sm:block"><h1 className="max-w-52 truncate text-sm font-semibold">{isProjectRoute ? activeProject?.name || "Dự án" : isDiscoverRoute ? "Khám phá phong cách" : isNucleusRoute ? "Nucleus" : isStylesRoute ? "Thư viện phong cách" : isSettingsRoute ? "Cài đặt" : isProfileRoute ? "Hồ sơ" : "Trợ giúp"}</h1>{isProjectRoute && activeProject?.description && <p className="hidden max-w-44 truncate text-xs text-slate-500 lg:block">{activeProject.description}</p>}</div></div>
+          <div className="flex min-w-0 items-center gap-3"><button className="rounded-lg p-2 hover:bg-slate-200 md:hidden" onClick={() => setSidebarOpen(true)}><Menu className="h-5 w-5" /></button><button className="hidden rounded-lg p-2 hover:bg-slate-200 md:grid" aria-label={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"} title={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>{sidebarCollapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}</button><div className={`min-w-0 ${isProjectRoute ? "hidden sm:block" : ""}`}><h1 className="max-w-52 truncate text-sm font-semibold">{isProjectRoute ? activeProject?.name || "Dự án" : isDiscoverRoute ? "Khám phá phong cách" : isNucleusRoute ? "Nucleus" : isStylesRoute ? "Thư viện phong cách" : isSettingsRoute ? "Cài đặt" : isProfileRoute ? "Hồ sơ" : "Trợ giúp"}</h1>{isProjectRoute && activeProject?.description && <p className="hidden max-w-44 truncate text-xs text-slate-500 lg:block">{activeProject.description}</p>}</div></div>
           {isProjectRoute && <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 rounded-full border border-slate-200/80 bg-slate-200/60 p-1 shadow-xs" role="tablist" aria-label="Chế độ tạo nội dung">
             <button type="button" role="tab" aria-selected={composerMode === "new"} className={`min-w-[94px] rounded-full px-4 py-1.5 text-xs font-semibold transition-all ${composerMode === "new" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-800"}`} onClick={() => { setComposerMode("new"); if (activeProject) router.push(`/projects/${activeProject.id}/new`); }}>Viết mới</button>
             <button type="button" role="tab" aria-selected={composerMode === "rewrite"} className={`min-w-[94px] rounded-full px-4 py-1.5 text-xs font-semibold transition-all ${composerMode === "rewrite" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-800"}`} onClick={() => { setComposerMode("rewrite"); if (activeProject) router.push(`/projects/${activeProject.id}/rewrite`); }}>Viết lại</button>
@@ -309,7 +341,7 @@ function CreateProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const form = useForm<{ name: string; description: string }>({ defaultValues: { name: "", description: "" } });
   const mutation = useMutation({
     mutationFn: (values: { name: string; description: string }) => apiRequest<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify(values) }),
-    onSuccess: async ({ project }) => { await queryClient.invalidateQueries({ queryKey: ["projects"] }); setSelectedProjectId(project.id); setOptionsOpen(true); router.push(`/projects/${project.id}/new`); form.reset(); onOpenChange(false); },
+    onSuccess: async ({ project }) => { await queryClient.invalidateQueries({ queryKey: ["projects"] }); setSelectedProjectId(project.id); setOptionsOpen(isWideScreen()); router.push(`/projects/${project.id}/new`); form.reset(); onOpenChange(false); },
   });
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="rounded-2xl sm:max-w-md"><DialogHeader><DialogTitle>Tạo dự án mới</DialogTitle><DialogDescription>Dự án giúp bạn gom nội dung và lịch sử theo từng chủ đề.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}><label className="block text-sm font-medium">Tên dự án<Input autoFocus className="mt-2 rounded-xl" placeholder="Ví dụ: Chuỗi bài ra mắt sản phẩm" {...form.register("name", { required: true, maxLength: 80 })} /></label><label className="block text-sm font-medium">Mô tả <span className="font-normal text-slate-400">(không bắt buộc)</span><Textarea className="mt-2 min-h-24 rounded-xl" placeholder="Mục tiêu hoặc bối cảnh ngắn..." {...form.register("description", { maxLength: 240 })} /></label>{mutation.error && <p className="text-sm text-red-600">{mutation.error.message}</p>}<DialogFooter><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Huỷ</Button><Button className="bg-slate-950 text-white hover:bg-slate-800" disabled={mutation.isPending}>{mutation.isPending ? "Đang tạo..." : "Tạo dự án"}</Button></DialogFooter></form></DialogContent></Dialog>;
 }
@@ -332,7 +364,8 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const queryClient = useQueryClient();
   const savedProvider = useAppStore((state) => state.provider);
   const savedModel = useAppStore((state) => state.model);
-  const savedApiKey = useAppStore((state) => state.apiKey);
+  const activeApiKey = useAppStore(selectActiveApiKey);
+  const apiKeys = useAppStore((state) => state.apiKeys);
   const composerMode = useAppStore((state) => state.composerMode);
   const selectedKolId = writingStyle?.kolId || null;
   const discoveredStyle = writingStyle?.discovered || null;
@@ -342,24 +375,27 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const styleLabel = savedStyle ? styleDisplayName(savedStyle) : selectedKOL?.name || (discoveredStyle ? `@${discoveredStyle.username}` : null);
   const [optionsSaveState, setOptionsSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [fetchingLatest, setFetchingLatest] = useState(false);
-  const [latestError, setLatestError] = useState<string | null>(null);
+  const [composerError, setComposerError] = useState<string | null>(null);
   const [latestNote, setLatestNote] = useState<string | null>(null);
   const form = useForm<ComposerValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { mode: composerMode, kolStyle: selectedKOL ? { id: selectedKOL.id, name: selectedKOL.name, instruction: selectedKOL.style || selectedKOL.content } : null, discoveredStyle, libraryStyle: savedStyle ? { id: savedStyle.id, name: styleLabel || savedStyle.name, instruction: savedStyle.instruction, samples: savedStyle.samples } : null, topic: "", sourceText: "", angle: "auto", creativity: "balanced", ...project.contentOptions, provider: savedProvider, model: savedModel, apiKey: savedApiKey },
+    defaultValues: { mode: composerMode, kolStyle: selectedKOL ? { id: selectedKOL.id, name: selectedKOL.name, instruction: selectedKOL.style || selectedKOL.content } : null, discoveredStyle, libraryStyle: savedStyle ? { id: savedStyle.id, name: styleLabel || savedStyle.name, instruction: savedStyle.instruction, samples: savedStyle.samples } : null, topic: readDraft(project.id, "new"), sourceText: composerMode === "rewrite" ? readDraft(project.id, "rewrite") : "", angle: "auto", creativity: "balanced", ...project.contentOptions, provider: savedProvider, model: providerModels[savedProvider].includes(savedModel) ? savedModel : providerModels[savedProvider][0], apiKey: activeApiKey },
   });
   const pendingRewrite = useAppStore((state) => state.pendingRewrite);
   const setPendingRewrite = useAppStore((state) => state.setPendingRewrite);
   useEffect(() => {
     // Bài chọn từ Radar: điền sẵn nội dung nguồn khi mở chế độ Viết lại của đúng dự án.
     if (!pendingRewrite || pendingRewrite.projectId !== project.id || composerMode !== "rewrite") return;
-    form.setValue("sourceText", pendingRewrite.text.slice(0, 30000), { shouldValidate: true });
+    const text = pendingRewrite.text.slice(0, MAX_SOURCE_LENGTH);
+    form.setValue("sourceText", text, { shouldValidate: true });
+    writeDraft(project.id, "rewrite", text);
     setPendingRewrite(null);
   }, [composerMode, form, pendingRewrite, project.id, setPendingRewrite]);
   useEffect(() => {
     form.setValue("mode", composerMode, { shouldValidate: true });
     if (composerMode === "new") form.setValue("sourceText", "");
-  }, [composerMode, form]);
+    else if (!form.getValues("sourceText")) form.setValue("sourceText", readDraft(project.id, "rewrite"));
+  }, [composerMode, form, project.id]);
   useEffect(() => {
     form.setValue("kolStyle", selectedKOL ? { id: selectedKOL.id, name: selectedKOL.name, instruction: selectedKOL.style || selectedKOL.content } : null);
   }, [form, selectedKOL]);
@@ -413,7 +449,7 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   });
   const items = history.data?.generations || [];
   const listRef = useRef<HTMLDivElement>(null);
-  const [pendingTurn, setPendingTurn] = useState<{ topic: string; startedAt: number } | null>(null);
+  const [pendingTurn, setPendingTurn] = useState<{ topic: string; mode: "new" | "rewrite"; source: string; startedAt: number } | null>(null);
   const pendingVisible = Boolean(pendingTurn && !items.some((item) => item.input.topic === pendingTurn.topic && new Date(item.createdAt).getTime() >= pendingTurn.startedAt - 2000));
   const fromLatest = useWatch({ control: form.control, name: "writeFromLatest" });
   const latestMentionValue = useWatch({ control: form.control, name: "latestMention" }) || "";
@@ -421,6 +457,11 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const latestMentionValid = /^[A-Za-z0-9_]{1,15}$/.test(latestMentionHandle);
   const latestMentionQuery = `@${latestMentionHandle}`;
   const activeProvider = useWatch({ control: form.control, name: "provider" });
+  const activeModel = useWatch({ control: form.control, name: "model" });
+  const allUnsaved = useUnsavedStore((state) => state.items);
+  const unsavedItems = useMemo(() => allUnsaved.filter((item) => item.projectId === project.id), [allUnsaved, project.id]);
+  const addUnsaved = useUnsavedStore((state) => state.add);
+  const generating = useIsMutating({ mutationKey: ["generate", project.id] }) > 0;
   const activeKeywords = useWatch({ control: form.control, name: "keywords" });
   const projectDocuments = useWatch({ control: form.control, name: "documents" }) || "";
   const weeklyCampaigns = useQuery({ queryKey: nucleusKeys.weeklyLimits(), queryFn: fetchNucleusWeeklyLimits, ...nucleusCacheOptions, staleTime: 30 * 60_000 });
@@ -429,41 +470,49 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const keywordChips = useMemo(() => Array.from(new Set(activeKeywords.split(/[\n,]/).map((keyword) => keyword.trim()).filter(Boolean))), [activeKeywords]);
 
   const generate = useMutation({
+    mutationKey: ["generate", project.id],
     mutationFn: async (values: ComposerValues) => {
-      const typedTopic = values.topic.trim();
-      const topic = typedTopic || fallbackTopic(values);
-      const { apiKey, ...input } = values;
-      setProviderConfig(values.provider, values.model, apiKey);
+      const payload = generationPayload(values);
+      setProviderConfig(values.provider, values.model);
+      // Phiên hết hạn thì dừng ở đây, trước khi tốn tiền gọi AI.
+      await apiRequest("/api/auth/me").catch((error) => {
+        if (isSessionExpired(error)) throw new ApiError("Phiên đăng nhập đã hết hạn. Nội dung bạn nhập vẫn được giữ lại.", 401);
+        throw error instanceof ApiError ? error : new Error("Không kết nối được tới máy chủ. Hãy kiểm tra mạng rồi thử lại.");
+      });
       const recentOpenings = items.slice(-3).map((item) => item.output.trim().slice(0, 140));
-      const prompt = buildContentPrompt({ ...input, topic: typedTopic, recentOpenings });
-      const generateOptions = { apiKey, model: values.model, prompt };
-      const result = values.provider === "gemini"
-        ? await generateWithGemini(generateOptions)
-        : values.provider === "deepseek"
-          ? await generateWithDeepSeek(generateOptions)
-          : values.provider === "anthropic"
-            ? await generateWithAnthropic(generateOptions)
-            : values.provider === "xai"
-              ? await generateWithXAI(generateOptions)
-              : values.provider === "openrouter"
-                ? await generateWithOpenRouter(generateOptions)
-                : await generateWithOpenAI(generateOptions);
+      const prompt = buildContentPrompt({ ...payload, topic: values.topic.trim(), angle: values.angle, creativity: values.creativity, recentOpenings });
+      const result = await generateWithProvider(values.provider, { apiKey: values.apiKey, model: values.model, prompt });
       if (!result.success || !result.content) throw new Error(result.error || "Không thể tạo nội dung.");
-      return apiRequest<{ generation: Generation }>(`/api/projects/${project.id}/generations`, { method: "POST", body: JSON.stringify({ input: { ...input, topic }, output: result.content }) });
+      const generated = { input: payload, output: result.content, truncated: Boolean(result.truncated) };
+      try {
+        await saveGeneration(project.id, generated);
+      } catch (error) {
+        // Bài đã viết xong thì không được mất: giữ lại trên máy để người dùng sao chép hoặc lưu lại.
+        const createdAt = new Date().toISOString();
+        addUnsaved({ ...generated, id: `${createdAt}-${Math.random().toString(36).slice(2, 8)}`, projectId: project.id, createdAt, reason: error instanceof ApiError ? error.message : "Không kết nối được tới máy chủ.", needsLogin: isSessionExpired(error) });
+      }
     },
     onMutate: (values) => {
-      setPendingTurn({ topic: values.topic.trim() || fallbackTopic(values), startedAt: Date.now() });
-      form.setValue("topic", "");
-      form.clearErrors("topic");
+      setPendingTurn({ topic: values.topic.trim() || fallbackTopic(values), mode: values.mode, source: values.sourceText, startedAt: Date.now() });
+      // Ở tab Viết lại, ô nhập chứa bài gốc; ở tab Viết mới, ô nhập chứa chủ đề.
+      const field = composerMode === "rewrite" ? "sourceText" : "topic";
+      form.setValue(field, "");
+      form.clearErrors(field);
+      writeDraft(project.id, composerMode, "");
+      return { mode: composerMode, text: composerMode === "rewrite" ? values.sourceText : values.topic };
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["generations", project.id] });
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
       setPendingTurn(null);
     },
-    onError: (_error, values) => {
+    onError: (_error, _values, submitted) => {
       setPendingTurn(null);
-      if (!form.getValues("topic").trim() && values.topic.trim()) form.setValue("topic", values.topic);
+      // Trả nội dung đã gửi về ô nhập, trừ khi người dùng đã gõ nội dung khác trong lúc chờ.
+      if (!submitted || readDraft(project.id, submitted.mode)) return;
+      writeDraft(project.id, submitted.mode, submitted.text);
+      const field = submitted.mode === "rewrite" ? "sourceText" : "topic";
+      if (!form.getValues(field).trim()) form.setValue(field, submitted.text);
     },
   });
 
@@ -471,19 +520,30 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
     const node = listRef.current;
     if (!node) return;
     requestAnimationFrame(() => node.scrollTo({ top: node.scrollHeight, behavior: "smooth" }));
-  }, [items.length, generate.isPending, pendingVisible]);
+  }, [items.length, unsavedItems.length, generating, pendingVisible]);
 
-  const topicField = form.register("topic");
-  const submitForm = form.handleSubmit((values) => generate.mutate(values));
-  const submitCompose = async (event?: React.BaseSyntheticEvent) => {
-    event?.preventDefault();
-    if (!fromLatest || !latestMentionHandle || composerMode !== "new") return submitForm();
-    if (!latestMentionValid) {
-      setLatestError("@mention chưa hợp lệ. Hãy nhập username X của tài khoản, ví dụ @PlayOnMint.");
+  const topicField = form.register("topic", { onChange: (event) => writeDraft(project.id, "new", event.target.value) });
+  const sourceField = form.register("sourceText", { onChange: (event) => writeDraft(project.id, "rewrite", event.target.value) });
+  const submitForm = form.handleSubmit((values) => {
+    const submitted = composerMode === "rewrite" ? { ...values, topic: "" } : values;
+    try {
+      generationPayload(submitted);
+    } catch (error) {
+      setComposerError(error instanceof Error ? error.message : "Nội dung chưa hợp lệ.");
       return;
     }
-    setLatestError(null);
+    generate.mutate(submitted);
+  });
+  const submitCompose = async (event?: React.BaseSyntheticEvent) => {
+    event?.preventDefault();
+    if (generating || fetchingLatest) return;
+    setComposerError(null);
     setLatestNote(null);
+    if (!fromLatest || !latestMentionHandle || composerMode !== "new") return submitForm();
+    if (!latestMentionValid) {
+      setComposerError("@mention chưa hợp lệ. Hãy nhập username X của tài khoản, ví dụ @PlayOnMint.");
+      return;
+    }
     setFetchingLatest(true);
     try {
       const data = await apiRequest<{ tweets: DiscoveredTweet[] }>("/api/discover", { method: "POST", body: JSON.stringify({ username: latestMentionHandle, order: "latest" }) });
@@ -503,69 +563,156 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
         form.setValue("sourceText", "");
       }
     } catch (error) {
-      setLatestError(error instanceof Error ? error.message : "Không thể lấy bài mới nhất.");
+      setComposerError(error instanceof Error ? error.message : "Không thể lấy bài mới nhất.");
     } finally {
       setFetchingLatest(false);
     }
   };
 
+  const errorText = composerError || generate.error?.message || form.formState.errors.topic?.message || form.formState.errors.sourceText?.message || null;
+
   return <FormProvider {...form}><form className="flex min-h-0 flex-1 flex-col" onSubmit={submitCompose}>
     <div ref={listRef} className="flex-1 overflow-y-auto px-4 py-8 sm:px-8"><div className="mx-auto max-w-3xl space-y-8">
-      {!history.isLoading && items.length === 0 && !pendingVisible && <div className="py-16 text-center"><div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-white shadow-sm ring-1 ring-slate-200"><Sparkles className="h-6 w-6 text-emerald-600" /></div><h2 className="mt-5 text-2xl font-semibold tracking-tight">Bạn muốn viết gì hôm nay?</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">Nhập chủ đề hoặc ý tưởng. Nếu đã có rule, tài liệu hoặc style, có thể gửi trống.</p></div>}
+      {!history.isLoading && items.length === 0 && unsavedItems.length === 0 && !pendingVisible && !generating && <div className="py-16 text-center"><div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-white shadow-sm ring-1 ring-slate-200"><Sparkles className="h-6 w-6 text-emerald-600" /></div><h2 className="mt-5 text-2xl font-semibold tracking-tight">Bạn muốn viết gì hôm nay?</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">Nhập chủ đề hoặc ý tưởng. Nếu đã có rule, tài liệu hoặc style, có thể gửi trống.</p></div>}
       {items.map((item) => <HistoryTurn key={item.id} item={item} />)}
-      {pendingVisible && pendingTurn && <UserBubble topic={pendingTurn.topic} mode={composerMode} styleLabel={styleLabel} meta={`${form.getValues("language").toUpperCase()} · ${form.getValues("tone")} · ${form.getValues("model")}`} />}
-      {generate.isPending && <div className="flex items-center gap-3 text-sm text-slate-500"><span className="grid h-6 w-6 place-items-center rounded-lg bg-emerald-400 text-slate-950"><Sparkles className="h-3.5 w-3.5" /></span>Đang tạo nội dung...</div>}
+      {unsavedItems.map((item) => <UnsavedTurn key={item.id} item={item} />)}
+      {pendingVisible && pendingTurn && <UserBubble topic={pendingTurn.topic} source={pendingTurn.source} mode={pendingTurn.mode} styleLabel={styleLabel} meta={turnMeta(form.getValues())} />}
+      {generating && <div className="flex items-center gap-3 text-sm text-slate-500"><span className="grid h-6 w-6 place-items-center rounded-lg bg-emerald-400 text-slate-950"><Sparkles className="h-3.5 w-3.5" /></span>Đang tạo nội dung...</div>}
     </div></div>
     <div className="shrink-0 px-4 pb-5 sm:px-8"><div className="mx-auto max-w-3xl">
       <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_8px_30px_rgba(15,23,42,0.08)]">
         <div className="mx-2 mb-1 flex flex-wrap items-center gap-1.5">
           <StyleQuickPicker hidden={Boolean(selectedKOL || discoveredStyle || savedStyle)} />
           {(selectedKOL || discoveredStyle || savedStyle) && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 py-1 pl-2.5 pr-1 text-[11px] font-medium text-emerald-700"><UserRound className="h-3 w-3" />Style: {styleLabel}<button type="button" aria-label="Bỏ phong cách" className="ml-0.5 grid h-4 w-4 place-items-center rounded-full text-emerald-700/70 hover:bg-emerald-100 hover:text-emerald-900" onClick={() => { commitWritingStyle(queryClient, null, project.id); form.setValue("kolStyle", null); form.setValue("discoveredStyle", null); form.setValue("libraryStyle", null); }}><X className="h-3 w-3" /></button></span>}
-          {latestMentionHandle && composerMode === "new" && <button type="button" aria-pressed={fromLatest} title={`Lấy bài mới nhất do ${latestMentionQuery} đăng rồi viết lại theo phong cách đã chọn`} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${fromLatest ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-emerald-700 ring-emerald-200 hover:bg-emerald-50"}`} onClick={() => { form.setValue("writeFromLatest", !fromLatest); setLatestError(null); }}><Compass className="h-3 w-3" />Viết từ bài mới nhất</button>}
+          {latestMentionHandle && composerMode === "new" && <button type="button" aria-pressed={fromLatest} title={`Lấy bài mới nhất do ${latestMentionQuery} đăng rồi viết lại theo phong cách đã chọn`} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${fromLatest ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-emerald-700 ring-emerald-200 hover:bg-emerald-50"}`} onClick={() => { form.setValue("writeFromLatest", !fromLatest); setComposerError(null); }}><Compass className="h-3 w-3" />Viết từ bài mới nhất</button>}
           {keywordChips.slice(0, 6).map((keyword) => <span key={keyword} className="inline-flex max-w-48 items-center truncate rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-700" title={keyword}>Từ khóa: {keyword}</span>)}
           {keywordChips.length > 6 && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-500">+{keywordChips.length - 6}</span>}
           {weeklyLimit !== null && <WeeklyPostsChip count={weeklyCount} limit={weeklyLimit} />}
         </div>
-        <Textarea className="min-h-[76px] resize-none border-0 bg-transparent p-2 text-[15px] shadow-none focus-visible:ring-0" placeholder={composerMode === "rewrite" ? "Mô tả cách viết lại. Để trống nếu muốn dùng rule, tài liệu và style." : "Nhập chủ đề hoặc ý tưởng. Để trống nếu muốn dùng rule, tài liệu và style."} {...topicField} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitCompose(); } }} />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap"><div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-nowrap">
-          <NativeSelect aria-label="Provider" wrapperClassName="block min-w-0 shrink w-[74px]" className={`${quickSelectClass} font-medium`} {...form.register("provider", { onChange: (event) => { const provider = event.target.value as Provider; const model = providerModels[provider][0]; form.setValue("model", model); setProviderConfig(provider, model, form.getValues("apiKey")); } })}>{providers.map((item) => <option key={item} value={item}>{providerLabels[item]}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Model" wrapperClassName="block min-w-0 shrink w-[112px]" className={quickSelectClass} {...form.register("model", { onChange: (event) => setProviderConfig(form.getValues("provider"), event.target.value, form.getValues("apiKey")) })}>{providerModels[activeProvider].map((item) => <option key={item} value={item}>{item}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Ngôn ngữ" wrapperClassName="block min-w-0 shrink w-[80px]" className={quickSelectClass} {...form.register("language")}><option value="vi">Tiếng Việt</option><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option></NativeSelect>
-          <NativeSelect aria-label="Giọng điệu" wrapperClassName="block min-w-0 shrink w-[98px]" className={quickSelectClass} {...form.register("tone")}>{toneOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Độ dài" wrapperClassName="block min-w-0 shrink w-[58px]" className={quickSelectClass} {...form.register("length")}><option value="short">Ngắn</option><option value="medium">Vừa</option><option value="long">Dài</option></NativeSelect>
-          <NativeSelect aria-label="Góc viết" wrapperClassName="block min-w-0 shrink w-[84px]" title="Góc viết" className={quickSelectClass} {...form.register("angle")}><option value="auto">Góc: tự động</option>{writingAngles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</NativeSelect>
-          <NativeSelect aria-label="Mức sáng tạo" wrapperClassName="block min-w-0 shrink w-[88px]" title="Mức sáng tạo" className={quickSelectClass} {...form.register("creativity")}><option value="low">Bám sát</option><option value="balanced">Cân bằng</option><option value="high">Sáng tạo hơn</option></NativeSelect>
-        </div><Button className="h-8 shrink-0 rounded-lg bg-slate-950 px-3 text-xs text-white hover:bg-slate-800" disabled={generate.isPending || fetchingLatest}><Send className="mr-1.5 h-3.5 w-3.5" />{fetchingLatest ? "Đang lấy bài mới nhất..." : composerMode === "rewrite" ? "Viết lại" : "Tạo nội dung"}</Button></div>
+        <Textarea key={composerMode} aria-label={composerMode === "rewrite" ? "Nội dung cần viết lại" : "Chủ đề hoặc ý tưởng"} className={`${composerMode === "rewrite" ? "min-h-[132px]" : "min-h-[76px]"} resize-none border-0 bg-transparent p-2 text-[15px] shadow-none focus-visible:ring-0`} placeholder={composerMode === "rewrite" ? "Dán nội dung cần viết lại vào đây. Muốn dặn thêm cách viết, dùng mục Hướng dẫn thêm ở Tuỳ chọn nội dung." : "Nhập chủ đề hoặc ý tưởng. Để trống nếu muốn dùng rule, tài liệu và style."} {...(composerMode === "rewrite" ? sourceField : topicField)} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitCompose(); } }} />
+        <ComposerToolbar
+          provider={activeProvider}
+          model={activeModel}
+          apiKeys={apiKeys}
+          onModelChange={(provider, model) => { form.setValue("provider", provider); form.setValue("model", model); form.setValue("apiKey", apiKeys[provider] || ""); form.clearErrors("apiKey"); setProviderConfig(provider, model); }}
+          disabled={generating || fetchingLatest}
+          submitLabel={fetchingLatest ? "Đang lấy bài..." : composerMode === "rewrite" ? "Viết lại" : "Tạo nội dung"}
+        />
       </div>
-      {latestNote && !latestError && <p className="mt-2 text-sm text-slate-500">{latestNote}</p>}
-      {(latestError || form.formState.errors.topic || form.formState.errors.sourceText || form.formState.errors.apiKey || generate.error) && <p className="mt-2 text-sm text-red-600">{latestError || generate.error?.message || form.formState.errors.topic?.message || form.formState.errors.sourceText?.message || form.formState.errors.apiKey?.message}</p>}
-      <p className="mt-2 text-center text-[11px] text-slate-400">Thiếu API key? Mở Cài đặt từ menu tài khoản.</p>
+      {latestNote && !errorText && <p className="mt-2 text-sm text-slate-500">{latestNote}</p>}
+      {errorText && <p className="mt-2 text-sm text-red-600">{errorText}{isSessionExpired(generate.error) && !composerError && <button type="button" className="ml-2 font-semibold underline" onClick={() => window.location.reload()}>Đăng nhập lại</button>}</p>}
+      {!activeApiKey && <p className={`mt-2 text-center text-xs ${form.formState.errors.apiKey ? "text-red-600" : "text-slate-500"}`}>Chưa có API key cho {providerLabels[activeProvider]}. <Link href="/settings" className="font-semibold underline">Mở Cài đặt</Link> để nhập, nội dung đang gõ vẫn được giữ.</p>}
     </div></div>
   </form>{optionsOpen && <OptionsPanel saveState={optionsSaveState} />}</FormProvider>;
 }
 
-function UserBubble({ topic, mode, styleLabel, meta }: { topic: string; mode: "new" | "rewrite"; styleLabel: string | null; meta: string }) {
-  return <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-slate-200/80 px-4 py-3"><div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500"><span>{mode === "rewrite" ? "Viết lại" : "Viết mới"}</span>{styleLabel && <><span>·</span><span className="text-emerald-700">Style {styleLabel}</span></>}</div><p className="whitespace-pre-wrap text-sm leading-6">{topic}</p><p className="mt-2 text-[11px] text-slate-500">{meta}</p></div>;
+function ComposerToolbar({ provider, model, apiKeys, onModelChange, disabled, submitLabel }: { provider: Provider; model: string; apiKeys: ApiKeys; onModelChange: (provider: Provider, model: string) => void; disabled: boolean; submitLabel: string }) {
+  const { register, control } = useFormContext<ComposerValues>();
+  const [tuningOpen, setTuningOpen] = useState(false);
+  const angle = useWatch({ control, name: "angle" });
+  const creativity = useWatch({ control, name: "creativity" });
+  const tuned = angle !== "auto" || creativity !== "balanced";
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!tuningOpen) return;
+    const closeOutside = (event: PointerEvent) => { if (!toolbarRef.current?.querySelector("[data-tuning]")?.contains(event.target as Node)) setTuningOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [tuningOpen]);
+  return <div ref={toolbarRef} className="relative mt-2 flex flex-wrap items-center gap-1.5 [container-type:inline-size]" onKeyDown={(event) => { if (event.key === "Escape") setTuningOpen(false); }}>
+    <NativeSelect aria-label="Model AI" title={`${providerLabels[provider]} · ${model}`} wrapperClassName="block w-[116px] shrink-0" className={`${quickSelectClass} font-medium`} value={`${provider}|${model}`} onChange={(event) => { const [nextProvider, nextModel] = event.target.value.split("|"); onModelChange(nextProvider as Provider, nextModel); }}>
+      {providers.map((item) => <optgroup key={item} label={apiKeys[item] ? providerLabels[item] : `${providerLabels[item]} (chưa có key)`}>{providerModels[item].map((name) => <option key={name} value={`${item}|${name}`}>{name}</option>)}</optgroup>)}
+    </NativeSelect>
+    <NativeSelect aria-label="Ngôn ngữ" wrapperClassName="block w-[88px] shrink-0" className={quickSelectClass} {...register("language")}><option value="vi">Tiếng Việt</option><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option></NativeSelect>
+    <NativeSelect aria-label="Giọng điệu" wrapperClassName="block w-[112px] shrink-0" className={quickSelectClass} {...register("tone")}>{toneOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</NativeSelect>
+    <NativeSelect aria-label="Độ dài" wrapperClassName="block w-[62px] shrink-0" className={quickSelectClass} {...register("length")}><option value="short">Ngắn</option><option value="medium">Vừa</option><option value="long">Dài</option></NativeSelect>
+    <div data-tuning className="contents"><button type="button" aria-label="Góc viết và mức sáng tạo" title="Góc viết và mức sáng tạo" aria-expanded={tuningOpen} className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[11px] ${tuned ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"}`} onClick={() => setTuningOpen(!tuningOpen)}><SlidersHorizontal className="h-3.5 w-3.5" /><span className="hidden [@container_(min-width:640px)]:inline">Góc viết</span></button>
+    {tuningOpen && <div className="absolute bottom-full right-0 z-30 mb-2 w-[min(280px,100%)] space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl">
+        <label className="block text-xs font-medium text-slate-700">Góc viết<NativeSelect wrapperClassName="mt-1.5 block" className={tuningSelectClass} {...register("angle")}><option value="auto">Tự động (đổi mỗi bài)</option>{writingAngles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</NativeSelect></label>
+        <label className="block text-xs font-medium text-slate-700">Mức sáng tạo<NativeSelect wrapperClassName="mt-1.5 block" className={tuningSelectClass} {...register("creativity")}><option value="low">Bám sát phong cách</option><option value="balanced">Cân bằng</option><option value="high">Sáng tạo hơn</option></NativeSelect></label>
+      </div>}</div>
+    <Button className="ml-auto h-8 shrink-0 rounded-lg bg-slate-950 px-3 text-xs text-white hover:bg-slate-800" disabled={disabled}><Send className="mr-1.5 h-3.5 w-3.5" />{submitLabel}</Button>
+  </div>;
+}
+
+function UserBubble({ topic, source, mode, styleLabel, meta }: { topic: string; source?: string; mode: "new" | "rewrite"; styleLabel: string | null; meta: string }) {
+  return <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-slate-200/80 px-4 py-3"><div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500"><span>{mode === "rewrite" ? "Viết lại" : "Viết mới"}</span>{styleLabel && <><span>·</span><span className="text-emerald-700">Style {styleLabel}</span></>}</div>{(topic !== REWRITE_TOPIC || !source) && <p className="whitespace-pre-wrap text-sm leading-6">{topic}</p>}{mode === "rewrite" && source && <p className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-6">{source}</p>}<p className="mt-2 text-[11px] text-slate-500">{meta}</p></div>;
+}
+
+function turnMeta(input: { language: string; tone: string; model: string }) {
+  return `${input.language.toUpperCase()} · ${toneOptions.find(([value]) => value === input.tone)?.[1] || input.tone} · ${input.model}`;
+}
+
+function turnStyleLabel(input: Pick<GenerationPayload, "libraryStyle" | "kolStyle" | "discoveredStyle">) {
+  return input.libraryStyle?.name || input.kolStyle?.name || (input.discoveredStyle ? `@${input.discoveredStyle.username}` : null);
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return <button className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-200 hover:text-slate-700" type="button" onClick={async () => { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}><Copy className="h-3.5 w-3.5" />{copied ? "Đã sao chép" : "Sao chép"}</button>;
+}
+
+function AnswerHeader({ createdAt }: { createdAt: string }) {
+  return <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-500"><span className="grid h-6 w-6 place-items-center rounded-lg bg-emerald-400 text-slate-950"><Sparkles className="h-3.5 w-3.5" /></span>Content Studio <span className="font-normal text-slate-400">{new Date(createdAt).toLocaleString("vi-VN")}</span></div>;
+}
+
+function TruncatedNotice() {
+  return <p className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800"><TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />Bài có thể chưa viết hết vì AI chạm giới hạn độ dài. Hãy chọn độ dài ngắn hơn hoặc model khác rồi tạo lại.</p>;
 }
 
 function HistoryTurn({ item }: { item: Generation }) {
-  const [copied, setCopied] = useState(false);
-  const styleLabel = item.input.libraryStyle?.name || item.input.kolStyle?.name || (item.input.discoveredStyle ? `@${item.input.discoveredStyle.username}` : null);
-  return <article className="space-y-5"><UserBubble topic={item.input.topic} mode={item.input.mode} styleLabel={styleLabel} meta={`${item.input.language.toUpperCase()} · ${item.input.tone} · ${item.input.model}`} /><div className="group relative"><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-500"><span className="grid h-6 w-6 place-items-center rounded-lg bg-emerald-400 text-slate-950"><Sparkles className="h-3.5 w-3.5" /></span>Content Studio <span className="font-normal text-slate-400">{new Date(item.createdAt).toLocaleString("vi-VN")}</span></div><div className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800">{item.output}</div><button className="mt-3 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-slate-200 hover:text-slate-700" type="button" onClick={async () => { await navigator.clipboard.writeText(item.output); setCopied(true); setTimeout(() => setCopied(false), 1500); }}><Copy className="h-3.5 w-3.5" />{copied ? "Đã sao chép" : "Sao chép"}</button></div></article>;
+  return <article className="space-y-5"><UserBubble topic={item.input.topic} source={item.input.sourceText} mode={item.input.mode} styleLabel={turnStyleLabel(item.input)} meta={turnMeta(item.input)} /><div><AnswerHeader createdAt={item.createdAt} /><div className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800">{item.output}</div>{item.truncated && <TruncatedNotice />}<div className="mt-3"><CopyButton text={item.output} /></div></div></article>;
+}
+
+// Bài đã viết xong nhưng chưa vào lịch sử (hết phiên đăng nhập, mất mạng...).
+function UnsavedTurn({ item }: { item: UnsavedGeneration }) {
+  const queryClient = useQueryClient();
+  const fail = useUnsavedStore((state) => state.fail);
+  const remove = useUnsavedStore((state) => state.remove);
+  const retry = useMutation({
+    mutationFn: () => saveGeneration(item.projectId, item),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["generations", item.projectId] });
+      remove(item.id);
+    },
+    onError: (error) => fail(item.id, error instanceof ApiError ? error.message : "Không kết nối được tới máy chủ.", isSessionExpired(error)),
+  });
+  const { mutate: retrySave } = retry;
+  const autoRetried = useRef(false);
+  useEffect(() => {
+    // Mở lại trang (thường là vừa đăng nhập lại): tự lưu một lần. Bài vừa lỗi xong thì để người dùng quyết định.
+    if (autoRetried.current || Date.now() - new Date(item.createdAt).getTime() < 5000) return;
+    autoRetried.current = true;
+    retrySave();
+  }, [item.createdAt, retrySave]);
+  return <article className="space-y-5"><UserBubble topic={item.input.topic} source={item.input.sourceText} mode={item.input.mode} styleLabel={turnStyleLabel(item.input)} meta={turnMeta(item.input)} /><div>
+    <AnswerHeader createdAt={item.createdAt} />
+    <div className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800">{item.output}</div>
+    {item.truncated && <TruncatedNotice />}
+    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">
+      <p><strong className="font-semibold">Bài này chưa lưu vào lịch sử.</strong> {item.reason} Bài đang được giữ trên trình duyệt này.</p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {item.needsLogin
+          ? <button type="button" className="inline-flex items-center rounded-lg bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-700" onClick={() => window.location.reload()}>Đăng nhập lại</button>
+          : null}
+        <button type="button" className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold disabled:opacity-60 ${item.needsLogin ? "text-amber-800 hover:bg-amber-100" : "bg-amber-600 text-white hover:bg-amber-700"}`} disabled={retry.isPending} onClick={() => retry.mutate()}><RotateCcw className="h-3.5 w-3.5" />{retry.isPending ? "Đang lưu..." : "Lưu lại"}</button>
+        <CopyButton text={item.output} />
+        <button type="button" className="rounded-lg px-2 py-1 text-amber-800 hover:bg-amber-100" onClick={() => remove(item.id)}>Bỏ bài này</button>
+      </div>
+    </div>
+  </div></article>;
 }
 
 function OptionsPanel({ saveState }: { saveState: "idle" | "saving" | "saved" | "error" }) {
-  const { register, control } = useFormContext<ComposerValues>();
+  const { register } = useFormContext<ComposerValues>();
   const setOptionsOpen = useAppStore((state) => state.setOptionsOpen);
-  const mode = useWatch({ control, name: "mode" });
-  return <aside className="fixed inset-y-0 right-0 z-50 w-[min(340px,100vw)] overflow-y-auto border-l border-slate-200 bg-white px-5 py-5 shadow-2xl xl:z-20 xl:shadow-none"><div className="mb-6 flex items-start justify-between gap-4"><div><div className="flex items-center gap-2"><h2 className="font-semibold">Tuỳ chọn nội dung</h2>{saveState !== "idle" && <span className={`text-[10px] font-medium ${saveState === "error" ? "text-red-500" : saveState === "saved" ? "text-emerald-600" : "text-slate-400"}`}>{saveState === "saving" ? "Đang lưu..." : saveState === "saved" ? "Đã lưu" : "Lưu thất bại"}</span>}</div><p className="mt-1 text-xs leading-5 text-slate-500">Tự động lưu riêng cho dự án này.</p></div><button type="button" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-900 xl:hidden" onClick={() => setOptionsOpen(false)}><X className="h-4 w-4" /></button></div><div className="space-y-5">
+  return <><button type="button" aria-label="Đóng tuỳ chọn nội dung" className="fixed inset-0 z-40 bg-black/35 xl:hidden" onClick={() => setOptionsOpen(false)} /><aside className="fixed inset-y-0 right-0 z-50 w-[min(340px,100vw)] overflow-y-auto border-l border-slate-200 bg-white px-5 py-5 shadow-2xl xl:z-20 xl:shadow-none"><div className="mb-6 flex items-start justify-between gap-4"><div><div className="flex items-center gap-2"><h2 className="font-semibold">Tuỳ chọn nội dung</h2>{saveState !== "idle" && <span className={`text-[10px] font-medium ${saveState === "error" ? "text-red-500" : saveState === "saved" ? "text-emerald-600" : "text-slate-400"}`}>{saveState === "saving" ? "Đang lưu..." : saveState === "saved" ? "Đã lưu" : "Lưu thất bại"}</span>}</div><p className="mt-1 text-xs leading-5 text-slate-500">Tự động lưu riêng cho dự án này.</p></div><button type="button" aria-label="Đóng" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-900 xl:hidden" onClick={() => setOptionsOpen(false)}><X className="h-4 w-4" /></button></div><div className="space-y-5">
     <Field label="Từ khoá bắt buộc"><Input className="rounded-xl" placeholder="SEO, sản phẩm, thương hiệu" {...register("keywords")} /></Field>
     <Field label="@mention (tài khoản lấy bài mới nhất)"><Input className="rounded-xl" placeholder="@PlayOnMint" autoComplete="off" {...register("latestMention")} /><span className="mt-1.5 block text-xs font-normal leading-5 text-slate-400">Điền username X của tài khoản (người dùng hoặc dự án) thì ô chat hiện tuỳ chọn “Viết từ bài mới nhất”. Bật lên sẽ lấy bài mới nhất do tài khoản này đăng rồi viết lại.</span></Field>
     <Field label="Rule bắt buộc"><Textarea className="min-h-24 rounded-xl" placeholder="Ví dụ: không dùng emoji, không nhắc đối thủ, luôn có CTA ở cuối..." {...register("rules")} /></Field>
     <Field label="Tài liệu tham khảo"><Textarea className="min-h-32 rounded-xl" placeholder="Dán thông tin sản phẩm, báo cáo, dữ liệu hoặc tài liệu nền..." {...register("documents")} /></Field>
-    {mode === "rewrite" && <Field label="Nội dung cần viết lại *"><Textarea className="min-h-28 rounded-xl" placeholder="Dán nội dung gốc cần viết lại..." {...register("sourceText")} /></Field>}
     <Field label="Hướng dẫn thêm"><Textarea className="min-h-24 rounded-xl" placeholder="Ví dụ: mở đầu bằng một câu hỏi..." {...register("customInstructions")} /></Field>
-  </div></aside>;
+  </div></aside></>;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

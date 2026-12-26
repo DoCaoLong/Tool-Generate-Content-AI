@@ -26,7 +26,7 @@
 - Các page route `/projects`, `/projects/[projectId]/new`, `/projects/[projectId]/rewrite`, `/discover`, `/nucleus`, `/nucleus/[slug]`, `/styles`, `/settings`, `/profile`, `/help` dùng chung authenticated `ContentStudio` shell. `/reset-password` là trang riêng, mở được khi chưa đăng nhập.
 - `ContentStudio` gọi `/api/auth/me`; người chưa đăng nhập thấy form login/register, người đã đăng nhập vào workspace.
 - Workspace tải dự án bằng `/api/projects`; project id và mode lấy từ URL, Zustand chỉ giữ preference hỗ trợ.
-- Khi tạo content, client gọi provider AI bằng API key trên thiết bị, sau đó lưu mode, input, tuỳ chọn và output đã thành công vào lịch sử MongoDB của dự án đang chọn.
+- Khi tạo content, client kiểm tra đầu vào bằng `generationInputSchema` (dùng chung với `POST /generations`) và kiểm tra phiên qua `GET /api/auth/me`, rồi mới gọi provider AI bằng API key trên thiết bị, sau đó lưu mode, input, tuỳ chọn và output đã thành công vào lịch sử MongoDB của dự án đang chọn.
 
 ## Backend And Data
 
@@ -48,12 +48,12 @@
 
 - `src/components/AuthScreen.tsx`: form đăng nhập/đăng ký và Quên mật khẩu. Ô mật khẩu có nút hiện hoặc ẩn. `src/components/ResetPasswordScreen.tsx` ở `/reset-password` nhận token trên URL, nhập mật khẩu mới hai lần, rồi vào workspace đã đăng nhập.
 - `src/components/ContentStudio.tsx`: sidebar dự án, conversation history, composer và bảng tuỳ chọn.
-- Bảng tuỳ chọn có trường `Rule bắt buộc` và `Tài liệu tham khảo`; nội dung gốc chỉ hiện trong chế độ Viết lại.
+- Bảng tuỳ chọn có trường `Rule bắt buộc` và `Tài liệu tham khảo`; nội dung gốc của chế độ Viết lại được nhập ở ô nhập chính của composer, không nằm trong bảng này.
 - Từ khoá bắt buộc được theo dõi bằng React Hook Form và hiển thị tức thời thành chip `Từ khóa: ...` cạnh chip phong cách trong composer; chip được tách theo dấu phẩy hoặc xuống dòng và loại trùng.
 - Các mục chính trong sidebar dùng chiều cao 44px, icon 16px và khoảng cách đồng nhất; dự án dùng icon thư mục cùng thao tác đổi tên qua `PATCH /api/projects/[projectId]` và xoá. Danh sách Dự án của bạn dùng class `sidebar-projects`: thumb trắng, track trong suốt.
 - `src/components/KOLStylePicker.tsx`: thẻ phong cách đang chọn trong sidebar, điều hướng sang `/styles`, có nút X để bỏ chọn.
 - `src/components/StyleLibraryPage.tsx`: page thư viện phong cách đầy đủ, không dùng modal.
-- `src/components/SettingsPage.tsx`: API key ở đầu trang và cấu hình provider/model mặc định.
+- `src/components/SettingsPage.tsx`: chọn nhà cung cấp và model mặc định, rồi nhập API key riêng của nhà cung cấp đó.
 - `src/components/ui/native-select.tsx`: native select dùng icon ChevronDown riêng, thống nhất mũi tên giữa composer và Settings.
 - `src/components/ProfileMenu.tsx`: menu tài khoản dạng popover với cá nhân hoá, hồ sơ, cài đặt, trợ giúp và đăng xuất.
 - `src/components/ProfilePage.tsx`, `src/components/HelpPage.tsx`: các page tài khoản hỗ trợ route riêng.
@@ -68,8 +68,8 @@
 
 ## Current Technical Decisions
 
-- MongoDB là nguồn dữ liệu chính cho tài khoản, dự án và lịch sử; không dùng localStorage cho dữ liệu nghiệp vụ.
-- API key của provider không gửi vào backend ứng dụng và chỉ được lưu trên thiết bị bằng Zustand persist.
+- MongoDB là nguồn dữ liệu chính cho tài khoản, dự án và lịch sử; không dùng localStorage làm nguồn dữ liệu nghiệp vụ. Ngoại lệ là hai vùng đệm tạm trên thiết bị: bản nháp ở ô nhập (`src/lib/drafts.ts`) và bài AI đã viết nhưng chưa lưu được (`src/lib/unsaved-store.ts`), xoá khi gửi hoặc lưu xong và khi xoá dự án.
+- API key của provider không gửi vào backend ứng dụng và chỉ được lưu trên thiết bị bằng Zustand persist, mỗi nhà cung cấp một key (`apiKeys`). Lấy key đang dùng bằng `selectActiveApiKey`.
 - TanStack Query quản lý cache và invalidation cho auth, projects, generations và Nucleus; mặc định stale 60 giây, gc 10 phút, không refetch khi focus cửa sổ.
 - Nucleus list/detail cache stale 5 phút, gc 30 phút (`src/lib/nucleus-query.ts`); prefetch list từ sidebar và prefetch detail khi hover card.
 - Zustand chỉ quản lý UI state và preference cục bộ, không thay thế server cache.
@@ -98,7 +98,7 @@
 - `KOLStylePicker` hiện tên phong cách đang chọn và nút X để bỏ chọn ngay trên sidebar. Phong cách của dự án đang mở nằm trên document dự án. Zustand chỉ phản ánh lựa chọn đó trên trình duyệt.
 - Phong cách KOL, KOL dựng sẵn và danh sách prompt ở `/admin/prompts` hiện ảnh X qua `kolAvatarSrc` trong `src/lib/kol-styles.ts`. Ảnh là `profile_image_url` của Sorsa trên `pbs.twimg.com` (`_normal` đổi thành `_400x400`). Không gọi `unavatar.io`. `data/author.json` lưu sẵn các URL đó, với handle thật `icobeast`, `FastLife`, `0xJeff`, `waleswoosh`. URL cũ dạng `unavatar.io` hoặc `/Handle.jpg` chỉ để lấy handle rồi map sang ảnh trong `author.json` (`beast_ico` → `icobeast`, `Defi0xJeff` → `0xJeff`, `0xFastLife` → `FastLife`, `wale-moca` → `waleswoosh`). Phong cách KOL đã lưu có `avatarUrl`. `GET /api/styles` gọi `GET /v3/info-batch` một lần cho username còn thiếu ảnh, rồi `$set avatarUrl` mà không đổi `updatedAt`. Ảnh admin tải lên (`/uploads`) hoặc URL https khác unavatar vẫn được ưu tiên. Ảnh lỗi thì `PromptAvatar` hiện `getKOLInitials`. Phong cách bài viết vẫn dùng chữ cái. Phong cách dự án hiện avatar của user (`avatarUrl`) và avatar của dự án (`projectAvatarUrl`). Tên thẻ giữ tên dự án một lần, `@user` chỉ ở dòng phụ khi hai bên khác nhau. `GET /api/styles` gom handle KOL và handle dự án còn thiếu ảnh vào cùng một lượt hạn mức 6 lần / 24 giờ, rồi `$set` ảnh, không đổi `updatedAt`. Không có ảnh X thì dùng `Project.imageUrl` nếu tên dự án khớp, không thì chữ cái. Thẻ đang chọn có viền `border-slate-950`. Popup chi tiết giữ header và footer cố định, chỉ cuộn nội dung. Footer xem là Đóng và Áp dụng hoặc Đang dùng. Nút Sửa nằm ở header. Mọi `DialogFooter` xếp hai nút cùng hàng, `gap-1.5`. Bài Khám phá và Radar dùng `src/components/TweetCard.tsx`. Ô chat dùng `StyleQuickPicker` khi chưa chọn phong cách. Popup này xếp thẻ theo lưới 2 cột, từ `sm` là 3 cột. Phong cách đang dùng nằm ở `projects.writingStyle` (`kolId`, `savedStyleId`, `discovered`, `source`) và được sửa bằng `PATCH /api/projects/[projectId]/style`, không ghi đè `contentOptions`. Mở dự án thì khôi phục phong cách đó. Dự án chưa có phong cách mới tự khớp một lần rồi lưu `source: auto`, trừ KOL trên brief Nucleus. Bỏ chọn lưu object rỗng để không tự khớp lại. Lần đầu sau khi cập nhật, phong cách thủ công đang chọn được gắn vào dự án đang mở.
 - Collection `styles` có index `(userId, updatedAt)` phục vụ danh sách thư viện theo tài khoản.
-- Provider, model, ngôn ngữ, giọng điệu và độ dài được chọn nhanh ngay bên trái nút gửi; API key được quản lý tại `/settings` thay vì aside tuỳ chọn.
+- Model (gộp theo nhà cung cấp), ngôn ngữ, giọng điệu, độ dài và nút Góc viết (góc viết, mức sáng tạo) nằm ngay bên trái nút gửi, tự xuống dòng khi hẹp; API key được quản lý tại `/settings` thay vì aside tuỳ chọn.
 - Selector giọng điệu có 15 phong cách từ tự nhiên/chuyên nghiệp tới thuyết phục, phân tích, sang trọng và gợi tranh luận.
 - Logo trong sidebar và màn hình xác thực dùng cùng asset `/icon.png` với favicon để giữ nhận diện nhất quán.
 - Tùy chọn nội dung gồm từ khoá, rule, tài liệu, ngôn ngữ, giọng điệu, độ dài và hướng dẫn thêm được autosave riêng vào document project qua `PATCH /api/projects/[projectId]/options`; thay đổi không làm project nhảy thứ tự.
@@ -109,7 +109,7 @@
 - API lịch sử trả tối đa 200 bản ghi mới nhất theo thứ tự thời gian tăng dần để hiển thị như hội thoại.
 - Next.js và eslint-config-next được nâng lên 16.3.5 để loại bỏ cảnh báo bảo mật production đã biết ở phiên bản cũ.
 - `next-env.d.ts` do Next.js tự sinh, vẫn nằm trong `tsconfig.json` để nạp type nhưng bị loại khỏi Git qua `.gitignore` theo khuyến nghị của Next.js.
-- `next.config.mjs` cho phép ảnh Nucleus từ `prod-nucleus-project-thumbnail.s3.us-east-2.amazonaws.com` và `*.s3.us-east-2.amazonaws.com`.
+- `next.config.mjs` không khai báo `images.remotePatterns`: `next/image` chỉ dùng cho ảnh nội bộ. Không thêm tên miền ngoài (nhất là wildcard S3), vì `/_next/image` là endpoint công khai và sẽ tải, giải mã ảnh của bất kỳ ai.
 - Tab Nucleus render banner/thumbnail bằng `<img>` trực tiếp (có `referrerPolicy=no-referrer`) vì S3 thường chặn Next image optimizer.
 - Logo chính thức của Nucleus được lưu tại `/nucleus-logo.png`, dùng cho icon tab Nucleus ở sidebar và phần header danh sách chiến dịch.
 - Trang chi tiết Nucleus định vị avatar thumbnail bằng `relative z-10 -mt-8` và `shrink-0 bg-white` để thumbnail không bị banner `position: relative` đè lớp hiển thị.

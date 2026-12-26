@@ -26,12 +26,6 @@
 - Priority: medium
 - Scope: sửa tên, mô tả và hướng dẫn của phong cách đã lưu đã có trên `/styles`. Phần còn lại: nhân bản một style để thử biến thể mà không đụng bản gốc.
 
-### Backlog-006: API key riêng cho từng provider
-
-- Status: proposed
-- Priority: medium
-- Scope: lưu riêng key OpenAI, Gemini và DeepSeek trong Settings để đổi provider cạnh nút gửi mà không phải nhập lại key.
-
 ### Backlog-010: Hiện câu trả lời AI ngay trong khung chat
 
 - Status: proposed
@@ -127,3 +121,27 @@
 - Status: proposed
 - Priority: low
 - Scope: thay vì tự lấy bài mention đầu tiên khi bấm Gửi, cho xem vài bài mention mới nhất để chọn bài cần viết lại, và bỏ qua bài trùng bài đã viết trước đó.
+
+### Backlog-021: Viết đúng định dạng của X
+
+- Status: proposed
+- Priority: high
+- Scope: prompt hiện không nói bài dùng để đăng X và độ dài chỉ gửi "short/medium/long". Thêm lựa chọn định dạng (post ngắn 280 ký tự, post dài, thread) kèm khoảng độ dài cụ thể trong prompt và bộ đếm ký tự dưới bài.
+
+### Backlog-022: Đăng lên X và đánh dấu đã đăng
+
+- Status: proposed
+- Priority: high
+- Scope: nút mở khung soạn của X với nội dung điền sẵn, và nút đánh dấu bài đã đăng. "Tuần này x/N" đếm bài đã đăng thay vì mọi lần tạo bài.
+
+### Backlog-023: Thao tác trên bài đã tạo
+
+- Status: proposed
+- Priority: medium
+- Scope: viết bản khác từ cùng đầu vào, sửa và xoá ngay dưới mỗi bài trong lịch sử (hiện chỉ có Sao chép).
+
+### Backlog-024: Số ngày còn lại của chiến dịch Nucleus
+
+- Status: proposed
+- Priority: medium
+- Scope: hiện số ngày còn lại ở danh sách và chi tiết, ghi "Đã hết hạn" khi `endTime` đã qua dù Nucleus vẫn trả `OPEN`, và dùng giờ Việt Nam thống nhất giữa dạng bảng và dạng lưới.

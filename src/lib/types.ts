@@ -1,5 +1,12 @@
 export type Provider = "openai" | "gemini" | "deepseek" | "anthropic" | "xai" | "openrouter";
 export type ContentMode = "new" | "rewrite";
+export type ApiKeys = Partial<Record<Provider, string>>;
+
+export interface AiSettings {
+  provider: Provider | null;
+  model: string | null;
+  keys: ApiKeys;
+}
 
 export interface NucleusProject {
   id: string;

@@ -10,6 +10,7 @@ import { z } from "zod";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { startAccount } from "@/lib/ai-settings-client";
 import { apiRequest } from "@/lib/http";
 import type { UserProfile } from "@/lib/types";
 
@@ -38,7 +39,7 @@ export default function AuthScreen() {
         method: "POST",
         body: JSON.stringify({ ...values, turnstileToken }),
       }),
-    onSuccess: (data) => queryClient.setQueryData(["me"], data),
+    onSuccess: (data) => startAccount(queryClient, data),
   });
   const forgot = useMutation({
     mutationFn: (email: string) => apiRequest<{ ok: true }>("/api/auth/forgot-password", {

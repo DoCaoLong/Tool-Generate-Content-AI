@@ -14,7 +14,7 @@ Open http://localhost:3000
 
 - `MONGODB_URI`: connection string MongoDB.
 - `MONGODB_DB`: tên database, mặc định `content_writer`.
-- `AUTH_SECRET`: chuỗi bí mật ngẫu nhiên tối thiểu 32 ký tự dùng để ký session.
+- `AUTH_SECRET`: chuỗi bí mật ngẫu nhiên tối thiểu 32 ký tự dùng để ký session và mã hoá API key AI của user. Giữ nguyên giá trị này: đổi thì mọi user bị đăng xuất và phải nhập lại API key.
 - `SORSA_API_KEY`: API key server-side của Sorsa. Dùng khi Admin chọn Sorsa. Biến này chỉ là dự phòng, key nhập ở Admin được ưu tiên hơn.
 - `TWITTERAPIS_API_KEY`: API key server-side của TwitterAPIs (`api.twitterapis.com`). Dùng khi Admin chọn TwitterAPIs. Biến này chỉ là dự phòng, key nhập ở Admin được ưu tiên hơn.
 - `REGISTER_ACCESS_CODE`: mã truy cập bắt buộc khi tìm bài mẫu ở tab Khám phá. Mặc định `content-studio`.

@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { GenerationPayload } from "@/lib/generation-schema";
+import { safeStorage } from "@/lib/safe-storage";
 
 // Bài AI đã viết xong nhưng chưa lưu được vào lịch sử. Giữ ở trình duyệt đến khi lưu lại được hoặc người dùng bỏ.
 export interface UnsavedGeneration {
@@ -36,29 +37,7 @@ export const useUnsavedStore = create<UnsavedState>()(
     {
       name: "content-studio-unsaved",
       partialize: (state) => ({ items: state.items }),
-      storage: {
-        getItem: (name) => {
-          try {
-            return JSON.parse(localStorage.getItem(name) || "null");
-          } catch {
-            return null;
-          }
-        },
-        setItem: (name, value) => {
-          try {
-            localStorage.setItem(name, JSON.stringify(value));
-          } catch {
-            // Hết chỗ lưu: bài vẫn còn trên màn hình đến khi tải lại trang.
-          }
-        },
-        removeItem: (name) => {
-          try {
-            localStorage.removeItem(name);
-          } catch {
-            return;
-          }
-        },
-      },
+      storage: safeStorage<Pick<UnsavedState, "items">>(),
     },
   ),
 );

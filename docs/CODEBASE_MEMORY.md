@@ -6,7 +6,7 @@
 - Stack: Next.js 16 App Router, React 19, TypeScript, Tailwind CSS, MongoDB.
 - Typography: Inter được nạp bằng `next/font/google` với subset Latin và Vietnamese.
 - Client data layer: TanStack Query.
-- UI state: Zustand với persist cho cấu hình provider/API key trên thiết bị.
+- UI state: Zustand với persist cho lựa chọn giao diện trên thiết bị. API key AI không persist, tải từ tài khoản khi mở app.
 - Form: React Hook Form + Zod.
 - Package manager: npm (`package-lock.json`).
 
@@ -26,7 +26,7 @@
 - Các page route `/projects`, `/projects/[projectId]/new`, `/projects/[projectId]/rewrite`, `/discover`, `/nucleus`, `/nucleus/[slug]`, `/styles`, `/settings`, `/profile`, `/help` dùng chung authenticated `ContentStudio` shell. `/reset-password` là trang riêng, mở được khi chưa đăng nhập.
 - `ContentStudio` gọi `/api/auth/me`; người chưa đăng nhập thấy form login/register, người đã đăng nhập vào workspace.
 - Workspace tải dự án bằng `/api/projects`; project id và mode lấy từ URL, Zustand chỉ giữ preference hỗ trợ.
-- Khi tạo content, client kiểm tra đầu vào bằng `generationInputSchema` (dùng chung với `POST /generations`) và kiểm tra phiên qua `GET /api/auth/me`, rồi mới gọi provider AI bằng API key trên thiết bị, sau đó lưu mode, input, tuỳ chọn và output đã thành công vào lịch sử MongoDB của dự án đang chọn.
+- Khi tạo content, client kiểm tra đầu vào bằng `generationInputSchema` (dùng chung với `POST /generations`) và kiểm tra phiên qua `GET /api/auth/me`, rồi mới gọi provider AI từ trình duyệt bằng API key của tài khoản, sau đó lưu mode, input, tuỳ chọn và output đã thành công vào lịch sử MongoDB của dự án đang chọn.
 
 ## Backend And Data
 
@@ -42,7 +42,7 @@
 - `src/app/api/projects/*`: tạo, đọc, sửa, xoá dự án và đọc/lưu lịch sử.
 - Mọi truy vấn project/generation đều lọc theo `userId` lấy từ session phía server.
 - Password được hash bằng bcryptjs cost 12.
-- `MONGODB_URI`, `MONGODB_DB`, `AUTH_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` được mô tả trong `.env.example`. `EMAIL_FROM` mặc định `noreply@longdc.click`. `APP_URL` là gốc của liên kết trong email, không có dấu `/` cuối.
+- `MONGODB_URI`, `MONGODB_DB`, `AUTH_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` được mô tả trong `.env.example`. `EMAIL_FROM` mặc định `noreply@longdc.click`. `APP_URL` là gốc của liên kết trong email, không có dấu `/` cuối. Đổi `AUTH_SECRET` thì mọi phiên bị đăng xuất và API key AI đã lưu của user không giải mã được nữa, user phải nhập lại.
 
 ## Frontend Modules
 
@@ -53,7 +53,7 @@
 - Các mục chính trong sidebar dùng chiều cao 44px, icon 16px và khoảng cách đồng nhất; dự án dùng icon thư mục cùng thao tác đổi tên qua `PATCH /api/projects/[projectId]` và xoá. Danh sách Dự án của bạn dùng class `sidebar-projects`: thumb trắng, track trong suốt.
 - `src/components/KOLStylePicker.tsx`: thẻ phong cách đang chọn trong sidebar, điều hướng sang `/styles`, có nút X để bỏ chọn.
 - `src/components/StyleLibraryPage.tsx`: page thư viện phong cách đầy đủ, không dùng modal.
-- `src/components/SettingsPage.tsx`: chọn nhà cung cấp và model mặc định, rồi nhập API key riêng của nhà cung cấp đó.
+- `src/components/SettingsPage.tsx`: chọn nhà cung cấp và model mặc định, rồi nhập API key riêng của nhà cung cấp đó. Kiểm tra API thành công thì lưu luôn.
 - `src/components/ui/native-select.tsx`: native select dùng icon ChevronDown riêng, thống nhất mũi tên giữa composer và Settings.
 - `src/components/ProfileMenu.tsx`: menu tài khoản dạng popover với cá nhân hoá, hồ sơ, cài đặt, trợ giúp và đăng xuất.
 - `src/components/ProfilePage.tsx`, `src/components/HelpPage.tsx`: các page tài khoản hỗ trợ route riêng.
@@ -69,7 +69,7 @@
 ## Current Technical Decisions
 
 - MongoDB là nguồn dữ liệu chính cho tài khoản, dự án và lịch sử; không dùng localStorage làm nguồn dữ liệu nghiệp vụ. Ngoại lệ là hai vùng đệm tạm trên thiết bị: bản nháp ở ô nhập (`src/lib/drafts.ts`) và bài AI đã viết nhưng chưa lưu được (`src/lib/unsaved-store.ts`), xoá khi gửi hoặc lưu xong và khi xoá dự án.
-- API key của provider không gửi vào backend ứng dụng và chỉ được lưu trên thiết bị bằng Zustand persist, mỗi nhà cung cấp một key (`apiKeys`). Lấy key đang dùng bằng `selectActiveApiKey`.
+- API key của provider AI lưu theo tài khoản tại `users.aiSettings` (`provider`, `model`, `keys`), mỗi nhà cung cấp một key. `src/lib/account-ai.ts` mã hoá AES-256-GCM bằng khoá dẫn xuất từ `AUTH_SECRET`, gắn với id tài khoản và nhà cung cấp. `GET /api/auth/ai-settings` trả key đã giải mã cho đúng chủ tài khoản vì trình duyệt gọi thẳng provider; `PUT` chỉ đổi key được gửi lên, chuỗi rỗng là xoá. Client dùng `src/lib/ai-settings-client.ts`, key chỉ nằm trong bộ nhớ (`apiKeys` của `app-store`). Lấy key đang dùng bằng `selectActiveApiKey`.
 - TanStack Query quản lý cache và invalidation cho auth, projects, generations và Nucleus; mặc định stale 60 giây, gc 10 phút, không refetch khi focus cửa sổ.
 - Nucleus list/detail cache stale 5 phút, gc 30 phút (`src/lib/nucleus-query.ts`); prefetch list từ sidebar và prefetch detail khi hover card.
 - Zustand chỉ quản lý UI state và preference cục bộ, không thay thế server cache.

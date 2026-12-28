@@ -145,3 +145,9 @@
 - Status: proposed
 - Priority: medium
 - Scope: hiện số ngày còn lại ở danh sách và chi tiết, ghi "Đã hết hạn" khi `endTime` đã qua dù Nucleus vẫn trả `OPEN`, và dùng giờ Việt Nam thống nhất giữa dạng bảng và dạng lưới.
+
+### Backlog-025: Đăng xuất khỏi mọi thiết bị
+
+- Status: proposed
+- Priority: high
+- Scope: đổi hoặc đặt lại mật khẩu thì các phiên cũ mất hiệu lực, và thêm nút "Đăng xuất khỏi mọi thiết bị" ở Hồ sơ. Hiện phiên là JWT 7 ngày, đổi mật khẩu không thu hồi được, trong khi phiên đọc được API key của tài khoản.

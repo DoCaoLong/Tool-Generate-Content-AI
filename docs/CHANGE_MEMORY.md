@@ -1,5 +1,12 @@
 # CHANGE_MEMORY
 
+## 2026-12-28
+
+- API key AI, nhà cung cấp và model đang chọn được lưu theo tài khoản (`users.aiSettings`) thay vì trên trình duyệt. Key mã hoá AES-256-GCM trước khi ghi. Route mới `GET`/`PUT /api/auth/ai-settings`. Trước đó key mất khi đổi máy, đổi trình duyệt, hoặc khi localStorage đầy.
+- Key cũ trên trình duyệt được chuyển lên tài khoản ở lần mở app đầu tiên rồi xoá khỏi trình duyệt (`legacyApiKeys` trong `app-store`, version 2). Tài khoản đã có key của nhà cung cấp đó thì giữ key của tài khoản.
+- "Kiểm tra API" thành công thì lưu luôn (trước đó chỉ kiểm tra, rời trang là mất key). Trang Cài đặt nhắc khi key đang gõ chưa được lưu và báo lỗi khi lưu hoặc tải không được.
+- Đăng nhập tài khoản khác trong cùng tab thì bỏ key và dữ liệu đã tải của tài khoản trước (`startAccount`).
+
 ## 2026-12-25
 
 - Bảo mật: nâng Next.js 16.3.5 → 16.5.3, sharp 0.35.4 → 0.35.6, driver MongoDB 7.6.0 → 7.10.1 (lỗ hổng chạy mã từ xa qua bộ xử lý ảnh, GHSA-2464-fhr4-w9xw). Bỏ `images.remotePatterns` cho S3 vì `next/image` chỉ dùng cho ảnh nội bộ. `npm audit` còn báo zod và i18next, cần nâng bản lớn nên chưa làm.

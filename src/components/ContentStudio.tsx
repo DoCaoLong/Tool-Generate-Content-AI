@@ -26,7 +26,8 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { generateWithProvider } from "@/lib/api-client";
-import { isWideScreen, selectActiveApiKey, useAppStore, WIDE_SCREEN_QUERY, type ApiKeys } from "@/lib/app-store";
+import { rememberModel, useAiSettings } from "@/lib/ai-settings-client";
+import { isWideScreen, selectActiveApiKey, useAppStore, WIDE_SCREEN_QUERY } from "@/lib/app-store";
 import { clearDrafts, readDraft, writeDraft } from "@/lib/drafts";
 import { generationInputSchema, MAX_SOURCE_LENGTH, type GenerationPayload } from "@/lib/generation-schema";
 import { apiRequest, ApiError } from "@/lib/http";
@@ -42,7 +43,7 @@ import { applyWritingStyle, bindWritingProject, commitWritingStyle, saveProjectW
 import { providerLabels, providerModels, providers } from "@/lib/providers";
 import { useUnsavedStore, type UnsavedGeneration } from "@/lib/unsaved-store";
 import { prefetchNucleusList } from "@/lib/nucleus-query";
-import type { DiscoveredTweet, Generation, Project, ProjectContentOptions, ProjectWritingStyle, Provider, SavedStyle, UserProfile } from "@/lib/types";
+import type { ApiKeys, DiscoveredTweet, Generation, Project, ProjectContentOptions, ProjectWritingStyle, Provider, SavedStyle, UserProfile } from "@/lib/types";
 
 const REWRITE_TOPIC = "Viết lại nội dung đã nhập.";
 
@@ -193,6 +194,7 @@ function Workspace({ user }: { user: UserProfile }) {
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: () => apiRequest<{ projects: Project[] }>("/api/projects") });
   const stylesQuery = useQuery({ queryKey: ["styles"], queryFn: () => apiRequest<{ styles: SavedStyle[] }>("/api/styles") });
+  const aiSettings = useAiSettings();
   const projects = useMemo(() => projectsQuery.data?.projects || [], [projectsQuery.data?.projects]);
   const savedStyles = useMemo(() => stylesQuery.data?.styles || [], [stylesQuery.data?.styles]);
   const projectRoute = pathname.match(/^\/projects\/([^/]+)(?:\/(new|rewrite))?$/);
@@ -311,7 +313,7 @@ function Workspace({ user }: { user: UserProfile }) {
           </div>}
           {isProjectRoute && activeProject ? <button className="rounded-lg p-2 text-slate-500 hover:bg-slate-200 hover:text-slate-900" aria-label="Bật tắt bảng tuỳ chọn" onClick={() => setOptionsOpen(!optionsOpen)}>{optionsOpen ? <PanelRightClose className="h-5 w-5" /> : <PanelRightOpen className="h-5 w-5" />}</button> : <span />}
         </header>
-        {isDiscoverRoute ? <DiscoverPanel /> : isNucleusRoute ? <NucleusPanel /> : isStylesRoute ? <StyleLibraryPage /> : isSettingsRoute ? <SettingsPage /> : isProfileRoute ? <ProfilePage user={user} /> : isHelpRoute ? <HelpPage /> : projectsQuery.isPending || (isProjectRoute && !activeProject && Boolean(selectedProjectId)) ? <div className="grid flex-1 place-items-center"><Sparkles className="h-7 w-7 animate-pulse text-emerald-600" /></div> : activeProject ? <ComposerWorkspace key={activeProject.id} project={activeProject} optionsOpen={optionsOpen} savedStyle={selectedSavedStyle} writingStyle={activeWritingStyle} /> : <EmptyProjects onCreate={() => setCreateOpen(true)} />}
+        {isDiscoverRoute ? <DiscoverPanel /> : isNucleusRoute ? <NucleusPanel /> : isStylesRoute ? <StyleLibraryPage /> : isSettingsRoute ? aiSettings.isPending ? <PageLoader /> : <SettingsPage key={aiSettings.dataUpdatedAt} /> : isProfileRoute ? <ProfilePage user={user} /> : isHelpRoute ? <HelpPage /> : projectsQuery.isPending || aiSettings.isPending || (isProjectRoute && !activeProject && Boolean(selectedProjectId)) ? <PageLoader /> : activeProject ? <ComposerWorkspace key={activeProject.id} project={activeProject} optionsOpen={optionsOpen} savedStyle={selectedSavedStyle} writingStyle={activeWritingStyle} /> : <EmptyProjects onCreate={() => setCreateOpen(true)} />}
       </div>
       <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />
       <RenameProjectDialog project={editingProject} onClose={() => setEditingProject(null)} />
@@ -327,6 +329,10 @@ function Workspace({ user }: { user: UserProfile }) {
       />
     </div>
   );
+}
+
+function PageLoader() {
+  return <div className="grid flex-1 place-items-center"><Sparkles className="h-7 w-7 animate-pulse text-emerald-600" /></div>;
 }
 
 function EmptyProjects({ onCreate }: { onCreate: () => void }) {
@@ -365,6 +371,7 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
   const savedProvider = useAppStore((state) => state.provider);
   const savedModel = useAppStore((state) => state.model);
   const activeApiKey = useAppStore(selectActiveApiKey);
+  const aiSettings = useAiSettings();
   const apiKeys = useAppStore((state) => state.apiKeys);
   const composerMode = useAppStore((state) => state.composerMode);
   const selectedKolId = writingStyle?.kolId || null;
@@ -594,14 +601,15 @@ function ComposerWorkspace({ project, optionsOpen, savedStyle, writingStyle }: {
           provider={activeProvider}
           model={activeModel}
           apiKeys={apiKeys}
-          onModelChange={(provider, model) => { form.setValue("provider", provider); form.setValue("model", model); form.setValue("apiKey", apiKeys[provider] || ""); form.clearErrors("apiKey"); setProviderConfig(provider, model); }}
+          onModelChange={(provider, model) => { form.setValue("provider", provider); form.setValue("model", model); form.setValue("apiKey", apiKeys[provider] || ""); form.clearErrors("apiKey"); setProviderConfig(provider, model); rememberModel(provider, model); }}
           disabled={generating || fetchingLatest}
           submitLabel={fetchingLatest ? "Đang lấy bài..." : composerMode === "rewrite" ? "Viết lại" : "Tạo nội dung"}
         />
       </div>
       {latestNote && !errorText && <p className="mt-2 text-sm text-slate-500">{latestNote}</p>}
       {errorText && <p className="mt-2 text-sm text-red-600">{errorText}{isSessionExpired(generate.error) && !composerError && <button type="button" className="ml-2 font-semibold underline" onClick={() => window.location.reload()}>Đăng nhập lại</button>}</p>}
-      {!activeApiKey && <p className={`mt-2 text-center text-xs ${form.formState.errors.apiKey ? "text-red-600" : "text-slate-500"}`}>Chưa có API key cho {providerLabels[activeProvider]}. <Link href="/settings" className="font-semibold underline">Mở Cài đặt</Link> để nhập, nội dung đang gõ vẫn được giữ.</p>}
+      {!activeApiKey && aiSettings.isError && <p className="mt-2 text-center text-xs text-red-600">Không tải được API key đã lưu trong tài khoản. <button type="button" className="font-semibold underline" onClick={() => void aiSettings.refetch()}>Thử lại</button></p>}
+      {!activeApiKey && !aiSettings.isError && <p className={`mt-2 text-center text-xs ${form.formState.errors.apiKey ? "text-red-600" : "text-slate-500"}`}>Chưa có API key cho {providerLabels[activeProvider]}. <Link href="/settings" className="font-semibold underline">Mở Cài đặt</Link> để nhập, nội dung đang gõ vẫn được giữ.</p>}
     </div></div>
   </form>{optionsOpen && <OptionsPanel saveState={optionsSaveState} />}</FormProvider>;
 }

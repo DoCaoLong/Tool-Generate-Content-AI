@@ -12,6 +12,7 @@ import { z } from "zod";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { startAccount } from "@/lib/ai-settings-client";
 import { apiRequest } from "@/lib/http";
 import type { UserProfile } from "@/lib/types";
 
@@ -36,7 +37,7 @@ export default function ResetPasswordScreen() {
       body: JSON.stringify({ token, password: values.password, turnstileToken }),
     }),
     onSuccess: (data) => {
-      queryClient.setQueryData(["me"], data);
+      startAccount(queryClient, data);
       router.replace("/projects");
     },
   });

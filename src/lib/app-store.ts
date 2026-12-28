@@ -3,9 +3,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { guessKeyProvider } from "@/lib/providers";
-import type { ContentMode, DiscoveredStyle, Provider } from "@/lib/types";
-
-export type ApiKeys = Partial<Record<Provider, string>>;
+import { safeStorage } from "@/lib/safe-storage";
+import type { ApiKeys, ContentMode, DiscoveredStyle, Provider } from "@/lib/types";
 
 // Từ 1280px (xl) bảng tuỳ chọn nằm cạnh ô viết bài; hẹp hơn thì nó là ngăn kéo che lên trên.
 export const WIDE_SCREEN_QUERY = "(min-width: 1280px)";
@@ -21,7 +20,10 @@ interface AppState {
   optionsOpen: boolean;
   provider: Provider;
   model: string;
+  // Key của tài khoản, tải từ máy chủ khi mở app và chỉ giữ trong bộ nhớ.
   apiKeys: ApiKeys;
+  // Key bản cũ lưu trên trình duyệt, chờ chuyển lên tài khoản.
+  legacyApiKeys: ApiKeys;
   composerMode: ContentMode;
   pendingRewrite: { projectId: string; text: string } | null;
   selectedKolId: string | null;
@@ -33,7 +35,6 @@ interface AppState {
   setSidebarCollapsed: (collapsed: boolean) => void;
   setOptionsOpen: (open: boolean) => void;
   setProviderConfig: (provider: Provider, model: string) => void;
-  setApiKeys: (apiKeys: ApiKeys) => void;
   setComposerMode: (mode: ContentMode) => void;
   setPendingRewrite: (value: { projectId: string; text: string } | null) => void;
   setSelectedKolId: (id: string | null) => void;
@@ -52,6 +53,7 @@ export const useAppStore = create<AppState>()(
       provider: "openai",
       model: "gpt-5.6-terra",
       apiKeys: {},
+      legacyApiKeys: {},
       composerMode: "new",
       pendingRewrite: null,
       selectedKolId: null,
@@ -63,7 +65,6 @@ export const useAppStore = create<AppState>()(
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       setOptionsOpen: (optionsOpen) => set({ optionsOpen }),
       setProviderConfig: (provider, model) => set({ provider, model }),
-      setApiKeys: (apiKeys) => set({ apiKeys }),
       setComposerMode: (composerMode) => set({ composerMode }),
       setPendingRewrite: (pendingRewrite) => set({ pendingRewrite }),
       setSelectedKolId: (selectedKolId) => set({ selectedKolId }),
@@ -73,13 +74,15 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: "content-studio-preferences",
-      version: 1,
+      version: 2,
+      storage: safeStorage<Partial<AppState>>(),
       migrate: (persisted) => {
-        const { apiKey, ...rest } = (persisted || {}) as Partial<AppState> & { apiKey?: string };
+        // Bản 0 lưu một key chung, bản 1 lưu mỗi nhà cung cấp một key.
+        const { apiKey, apiKeys, ...rest } = (persisted || {}) as Partial<AppState> & { apiKey?: string };
         const key = (apiKey || "").trim();
-        return { ...rest, apiKeys: key ? { [guessKeyProvider(key, rest.provider || "openai")]: key } : {} } as AppState;
+        return { ...rest, legacyApiKeys: key ? { [guessKeyProvider(key, rest.provider || "openai")]: key } : apiKeys || {} };
       },
-      partialize: (state) => ({ provider: state.provider, model: state.model, apiKeys: state.apiKeys, selectedKolId: state.selectedKolId, discoveredStyle: state.discoveredStyle, selectedSavedStyleId: state.selectedSavedStyleId, styleSource: state.styleSource, sidebarCollapsed: state.sidebarCollapsed }),
+      partialize: (state) => ({ provider: state.provider, model: state.model, legacyApiKeys: state.legacyApiKeys, selectedKolId: state.selectedKolId, discoveredStyle: state.discoveredStyle, selectedSavedStyleId: state.selectedSavedStyleId, styleSource: state.styleSource, sidebarCollapsed: state.sidebarCollapsed }),
     },
   ),
 );
